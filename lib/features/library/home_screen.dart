@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:skaldfold/core/auth/auth_service.dart';
+import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
@@ -59,9 +61,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       } on Object {
         coversDir = null;
       }
-      final result = await ref
-          .read(libraryActionsProvider)
-          .rescanAllLocalSources(coversDirectory: coversDir);
+      final session = ref.read(authControllerProvider);
+      final driveClient = session?.isGoogleLinked == true
+          ? GoogleDriveFolderClient(
+              accessTokenProvider: () => ref
+                  .read(authControllerProvider.notifier)
+                  .requireGoogleAccessToken(),
+            )
+          : null;
+      final result = await ref.read(libraryActionsProvider).rescanAllSources(
+            coversDirectory: coversDir,
+            googleDriveClient: driveClient,
+          );
       if (mounted) {
         final detail = result.errors.isNotEmpty
             ? '\n${result.errors.take(2).join('\n')}'

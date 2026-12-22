@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 
@@ -183,6 +184,47 @@ class LibraryActions {
             ..where((t) => t.id.equals(sourceId)))
           .go();
     });
+  }
+
+  /// Rescans all registered local and Google Drive folder sources.
+  Future<ScanResult> rescanAllSources({
+    Directory? coversDirectory,
+    CloudFolderClient? googleDriveClient,
+  }) async {
+    final scanner = FolderScanner(
+      database: db,
+      coversDirectory: coversDirectory,
+    );
+    final sources = await db.select(db.comicSources).get();
+
+    var added = 0;
+    var missing = 0;
+    final errors = <String>[];
+    for (final source in sources) {
+      if (source.kind == SourceKind.local) {
+        final res = await scanner.scanLocalSource(source);
+        added += res.addedOrUpdatedCount;
+        missing += res.markedMissingCount;
+        errors.addAll(res.errors);
+      } else if (source.kind == SourceKind.googleDrive) {
+        if (googleDriveClient == null) {
+          errors.add(
+            '${source.name}: Link your Google account to scan Drive folders.',
+          );
+          continue;
+        }
+        final res =
+            await scanner.scanGoogleDriveSource(source, googleDriveClient);
+        added += res.addedOrUpdatedCount;
+        missing += res.markedMissingCount;
+        errors.addAll(res.errors);
+      }
+    }
+    return ScanResult(
+      addedOrUpdatedCount: added,
+      markedMissingCount: missing,
+      errors: errors,
+    );
   }
 
   /// Rescans all registered local folder sources and returns aggregate counts.

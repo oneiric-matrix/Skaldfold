@@ -1,0 +1,182 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:skaldfold/core/scanner/folder_scanner.dart';
+import 'package:skaldfold/data/db/app_database.dart';
+
+/// Opens the persistent on-device SQLite database for Skaldfold.
+AppDatabase openDefaultAppDatabase() {
+  return AppDatabase(
+    LazyDatabase(() async {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File(p.join(dir.path, 'skaldfold.sqlite'));
+      return NativeDatabase.createInBackground(file);
+    }),
+  );
+}
+
+/// Provides the active [AppDatabase] (override with an in-memory instance in tests).
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
+  final db = openDefaultAppDatabase();
+  ref.onDispose(db.close);
+  return db;
+});
+
+/// Reactive stream of all indexed comics.
+final comicsStreamProvider = StreamProvider<List<Comic>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return (db.select(db.comics)..orderBy([(t) => OrderingTerm.asc(t.title)]))
+      .watch();
+});
+
+/// Reactive stream of all user-created reading lists.
+final readingListsStreamProvider = StreamProvider<List<ReadingList>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return (db.select(db.readingLists)
+        ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+      .watch();
+});
+
+/// Reactive stream of comics currently in the active queue, ordered by position.
+final currentQueueStreamProvider = StreamProvider<List<Comic>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final query = db.select(db.currentQueue).join([
+    innerJoin(db.comics, db.comics.id.equalsExp(db.currentQueue.comicId)),
+  ])
+    ..orderBy([OrderingTerm.asc(db.currentQueue.position)]);
+  return query.watch().map(
+        (rows) => rows.map((row) => row.readTable(db.comics)).toList(),
+      );
+});
+
+/// Domain actions mutating the local Drift database and scanning sources.
+class LibraryActions {
+  const LibraryActions(this.db);
+
+  final AppDatabase db;
+
+  /// Appends [comicId] to the current reading queue if not already present.
+  Future<void> addToCurrentQueue(int comicId) async {
+    final existing = await (db.select(db.currentQueue)
+          ..where((t) => t.comicId.equals(comicId)))
+        .getSingleOrNull();
+    if (existing != null) {
+      return;
+    }
+    final all = await db.select(db.currentQueue).get();
+    final nextPos = all.isEmpty
+        ? 0
+        : all.map((e) => e.position).reduce((a, b) => a > b ? a : b) + 1;
+    await db.into(db.currentQueue).insert(
+          CurrentQueueCompanion.insert(
+            comicId: Value(comicId),
+            position: nextPos,
+          ),
+        );
+  }
+
+  /// Creates a new reading list and returns its generated ID.
+  Future<int> createReadingList(String name) {
+    final trimmed = name.trim();
+    return db.into(db.readingLists).insert(
+          ReadingListsCompanion.insert(name: trimmed.isEmpty ? 'Untitled List' : trimmed),
+        );
+  }
+
+  /// Adds [comicId] to reading list [listId] if not already in that list.
+  Future<void> addComicToReadingList({
+    required int listId,
+    required int comicId,
+  }) async {
+    final existing = await (db.select(db.readingListItems)
+          ..where((t) => t.listId.equals(listId) & t.comicId.equals(comicId)))
+        .getSingleOrNull();
+    if (existing != null) {
+      return;
+    }
+    final items = await (db.select(db.readingListItems)
+          ..where((t) => t.listId.equals(listId)))
+        .get();
+    final nextPos = items.isEmpty
+        ? 0
+        : items.map((e) => e.position).reduce((a, b) => a > b ? a : b) + 1;
+    await db.into(db.readingListItems).insert(
+          ReadingListItemsCompanion.insert(
+            listId: listId,
+            comicId: comicId,
+            position: nextPos,
+          ),
+        );
+  }
+
+  /// Creates a reading list named [name] populated with the current queue items.
+  Future<int> convertQueueToReadingList(String name) async {
+    final listId = await createReadingList(name);
+    final queue = await (db.select(db.currentQueue)
+          ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+        .get();
+    for (var i = 0; i < queue.length; i++) {
+      await db.into(db.readingListItems).insert(
+            ReadingListItemsCompanion.insert(
+              listId: listId,
+              comicId: queue[i].comicId,
+              position: i,
+            ),
+          );
+    }
+    return listId;
+  }
+
+  /// Replaces the current queue with the comics from reading list [listId].
+  Future<void> setQueueFromReadingList(int listId) async {
+    await db.transaction(() async {
+      await db.delete(db.currentQueue).go();
+      final items = await (db.select(db.readingListItems)
+            ..where((t) => t.listId.equals(listId))
+            ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+          .get();
+      for (var i = 0; i < items.length; i++) {
+        await db.into(db.currentQueue).insert(
+              CurrentQueueCompanion.insert(
+                comicId: Value(items[i].comicId),
+                position: i,
+              ),
+            );
+      }
+    });
+  }
+
+  /// Rescans all registered local folder sources and returns aggregate counts.
+  Future<ScanResult> rescanAllLocalSources({Directory? coversDirectory}) async {
+    final scanner = FolderScanner(
+      database: db,
+      coversDirectory: coversDirectory,
+    );
+    final sources = await (db.select(db.comicSources)
+          ..where((t) => t.kind.equalsValue(SourceKind.local)))
+        .get();
+
+    var added = 0;
+    var missing = 0;
+    final errors = <String>[];
+    for (final source in sources) {
+      final res = await scanner.scanLocalSource(source);
+      added += res.addedOrUpdatedCount;
+      missing += res.markedMissingCount;
+      errors.addAll(res.errors);
+    }
+    return ScanResult(
+      addedOrUpdatedCount: added,
+      markedMissingCount: missing,
+      errors: errors,
+    );
+  }
+}
+
+final libraryActionsProvider = Provider<LibraryActions>((ref) {
+  return LibraryActions(ref.watch(appDatabaseProvider));
+});

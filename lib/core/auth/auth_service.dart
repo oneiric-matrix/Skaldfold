@@ -5,6 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// OAuth 2.0 Web Client ID required by `google_sign_in` v7 on Android
+/// Credential Manager to return ID/access tokens.
+const String kGoogleServerClientId = String.fromEnvironment(
+  'GOOGLE_SERVER_CLIENT_ID',
+  defaultValue:
+      '965329914723-76t2jni2upc1nt560t9nltfask3hs3oc.apps.googleusercontent.com',
+);
+
 /// OAuth scopes requested when signing in with or linking a Google account.
 const List<String> kGoogleDriveScopes = [
   'email',
@@ -205,7 +213,9 @@ class AuthController extends StateNotifier<AuthSession?> {
     }
     try {
       if (!_googleInitialized) {
-        await GoogleSignIn.instance.initialize();
+        await GoogleSignIn.instance.initialize(
+          serverClientId: kGoogleServerClientId,
+        );
         _googleInitialized = true;
       }
       final account = await GoogleSignIn.instance.authenticate(
@@ -252,7 +262,9 @@ class AuthController extends StateNotifier<AuthSession?> {
       throw const AuthException('Google account is not linked.');
     }
     if (!_googleInitialized) {
-      await GoogleSignIn.instance.initialize();
+      await GoogleSignIn.instance.initialize(
+        serverClientId: kGoogleServerClientId,
+      );
       _googleInitialized = true;
     }
     final account = await GoogleSignIn.instance.authenticate(

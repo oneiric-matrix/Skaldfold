@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/auth/auth_service.dart';
@@ -10,6 +9,8 @@ import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/permissions/storage_permissions.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
+import 'package:skaldfold/core/theme/panel_pop_theme.dart';
+import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 
 /// App-wide theme mode provider (defaults to **dark mode**).
@@ -26,168 +27,267 @@ class SettingsScreen extends ConsumerWidget {
     final session = ref.watch(authControllerProvider);
     final themeMode = ref.watch(themeModeProvider);
     final isDark = themeMode == ThemeMode.dark;
-    final cacheLimitMb = ref.watch(lruCacheLimitMbProvider);
+    final sources =
+        ref.watch(comicSourcesStreamProvider).valueOrNull ?? const <ComicSource>[];
+    final comics =
+        ref.watch(comicsStreamProvider).valueOrNull ?? const <Comic>[];
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72);
+    final initial = (session?.username.isNotEmpty == true
+            ? session!.username[0]
+            : 'S')
+        .toUpperCase();
 
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () =>
-              context.canPop() ? context.pop() : context.go('/home'),
-        ),
-        title: const Text('Settings'),
+        leading: const StitchBackButton(),
+        centerTitle: true,
+        title: Text('SETTINGS', style: PanelPopTheme.display(26)),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.person_outline),
-              title: Text(session?.username ?? 'Not signed in'),
-              subtitle: Text(
-                session == null
-                    ? 'Sign in to manage account'
-                    : '${session.email} (${session.provider.name})',
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: SwitchListTile(
-              secondary: Icon(isDark ? Icons.dark_mode : Icons.light_mode),
-              title: const Text('Dark Mode'),
-              subtitle: Text(isDark ? 'Dark (Default)' : 'Light'),
-              value: isDark,
-              onChanged: (value) {
-                ref.read(themeModeProvider.notifier).state =
-                    value ? ThemeMode.dark : ThemeMode.light;
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
+          // Profile Card
           Card(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: const EdgeInsets.all(18),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'LRU Cache Limit: ${(cacheLimitMb / 1024).toStringAsFixed(1)} GB',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: PanelPopTheme.tangerinePop,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          initial,
+                          style: PanelPopTheme.display(
+                            26,
+                            color: const Color(0xFF141B2D),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              session != null
+                                  ? '@${session.username}'
+                                  : 'Not signed in',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              session?.email ?? 'Sign in to manage account',
+                              style: PanelPopTheme.mono(12, color: muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  Slider(
-                    min: 512,
-                    max: 20480,
-                    divisions: 39,
-                    value: cacheLimitMb.toDouble(),
-                    onChanged: (v) {
-                      ref.read(lruCacheLimitMbProvider.notifier).state =
-                          v.round();
-                    },
+                  const SizedBox(height: 16),
+                  StitchOutlinedButton(
+                    icon: Icons.lock_reset,
+                    label: 'Change Password',
+                    onPressed: () => _showChangePasswordDialog(context, ref),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 22),
+
+          // Appearance
+          const Text(
+            'Appearance',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  Icon(isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Theme Mode',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          isDark ? 'Dark Mode (Default)' : 'Light Mode',
+                          style: TextStyle(fontSize: 12, color: muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () {
+                      ref.read(themeModeProvider.notifier).state =
+                          isDark ? ThemeMode.light : ThemeMode.dark;
+                    },
+                    icon: const Icon(Icons.contrast, size: 16),
+                    label: Text(isDark ? 'Switch to Light' : 'Switch to Dark'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          // Linked Accounts
+          const Text(
+            'Linked Accounts',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
           Card(
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.lock_outline),
-                  title: const Text('Change Password'),
-                  onTap: () => _showChangePasswordDialog(context, ref),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.g_mobiledata),
-                  title: Text(
-                    session?.isGoogleLinked == true
-                        ? 'Google Account Linked'
-                        : 'Link Google Account',
-                  ),
-                  onTap: () async {
-                    try {
-                      await ref
-                          .read(authControllerProvider.notifier)
-                          .signInWithGoogle();
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Google account linked.'),
-                          ),
-                        );
-                      }
-                    } on Object catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('$e')),
-                        );
-                      }
-                    }
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.apple),
-                  title: const Text('Link Apple Account'),
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Sign in with Apple requires iOS/iPadOS with a paid Apple Developer membership.',
+                  leading: const Icon(Icons.mail_outline),
+                  title: const Text('Google Account'),
+                  trailing: session?.isGoogleLinked == true
+                      ? const StitchBadgePill(label: 'Linked')
+                      : FilledButton(
+                          onPressed: () async {
+                            try {
+                              await ref
+                                  .read(authControllerProvider.notifier)
+                                  .signInWithGoogle();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Google account linked.'),
+                                  ),
+                                );
+                              }
+                            } on Object catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('$e')),
+                                );
+                              }
+                            }
+                          },
+                          child: const Text('Link Google'),
                         ),
-                      ),
-                    );
-                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.phone_iphone),
+                  title: const Text('Apple Account'),
+                  trailing: FilledButton(
+                    onPressed: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Sign in with Apple requires iOS/iPadOS with a paid Apple Developer membership.',
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Link Apple'),
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 22),
+
+          // CBR Comic Folders (shows every linked source!)
+          const Text(
+            'CBR / CBZ Comic Folders',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
           Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.folder_outlined),
-                  title: const Text('Add Local Folder (.cbr / .cbz)'),
+            child: sources.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      'No folders added yet. Tap + Local, + Google Drive, or + iCloud below.',
+                      style: TextStyle(fontSize: 13, color: muted),
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (var i = 0; i < sources.length; i++) ...[
+                        if (i > 0) const Divider(height: 1),
+                        _FolderRow(
+                          source: sources[i],
+                          comicCount: comics
+                              .where((c) => c.sourceId == sources[i].id)
+                              .length,
+                          onRemove: () => ref
+                              .read(libraryActionsProvider)
+                              .removeSource(sources[i].id),
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _SmallPillButton(
+                  label: '+ Local',
                   onTap: () => _showAddLocalFolderDialog(context, ref),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.cloud_outlined),
-                  title: const Text('Add Google Drive Folder'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _SmallPillButton(
+                  label: '+ Google Drive',
                   onTap: () => _openGoogleDriveBrowser(context, ref),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.cloud_circle_outlined),
-                  title: const Text('Add iCloud Drive Folder'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _SmallPillButton(
+                  label: '+ iCloud',
                   onTap: () => _pickIcloudFolder(context, ref),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.sync),
-              title: const Text('Sync Now (LAN / Drive)'),
-              subtitle: const Text('\$0/mo peer-to-peer & Drive appDataFolder'),
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Sync check triggered.')),
-                );
+          const SizedBox(height: 24),
+
+          // Coral-peach Sign Out pill matching Stitch
+          SizedBox(
+            height: 50,
+            child: ElevatedButton.icon(
+              onPressed: () async {
+                await ref.read(authControllerProvider.notifier).signOut();
               },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: PanelPopTheme.coralSignOut,
+                foregroundColor: PanelPopTheme.onCoralSignOut,
+                elevation: 0,
+                shape: const StadiumBorder(),
+                textStyle: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              icon: const Icon(Icons.logout, size: 19),
+              label: const Text('Sign Out'),
             ),
           ),
           const SizedBox(height: 20),
-          OutlinedButton.icon(
-            onPressed: () async {
-              await ref.read(authControllerProvider.notifier).signOut();
-            },
-            icon: const Icon(Icons.logout),
-            label: const Text('Sign Out'),
-          ),
         ],
       ),
     );
@@ -254,10 +354,15 @@ class SettingsScreen extends ConsumerWidget {
         .read(libraryActionsProvider)
         .rescanAllLocalSources(coversDirectory: coversDir);
     if (context.mounted) {
+      final detail = res.errors.isNotEmpty
+          ? '\n${res.errors.take(2).join('\n')}'
+          : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
+          duration: Duration(seconds: res.errors.isNotEmpty ? 6 : 3),
           content: Text(
-            'Added folder: $path (${res.addedOrUpdatedCount} comics found)',
+            'Added folder: $path (${res.addedOrUpdatedCount} comics found'
+            '${res.errors.isNotEmpty ? ', ${res.errors.length} errors' : ''})$detail',
           ),
         ),
       );
@@ -281,8 +386,9 @@ class SettingsScreen extends ConsumerWidget {
       context: context,
       builder: (_) => _GoogleDrivePickerDialog(
         client: GoogleDriveFolderClient(
-          accessTokenProvider: () =>
-              ref.read(authControllerProvider.notifier).requireGoogleAccessToken(),
+          accessTokenProvider: () => ref
+              .read(authControllerProvider.notifier)
+              .requireGoogleAccessToken(),
         ),
       ),
     );
@@ -330,6 +436,82 @@ class SettingsScreen extends ConsumerWidget {
         SnackBar(content: Text('Added iCloud folder: $path')),
       );
     }
+  }
+}
+
+class _FolderRow extends StatelessWidget {
+  const _FolderRow({
+    required this.source,
+    required this.comicCount,
+    required this.onRemove,
+  });
+
+  final ComicSource source;
+  final int comicCount;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.68);
+    final label = switch (source.kind) {
+      SourceKind.local => 'Local',
+      SourceKind.googleDrive => 'Google Drive',
+      SourceKind.iCloud => 'iCloud Drive',
+    };
+
+    return ListTile(
+      leading: Icon(
+        source.kind == SourceKind.local
+            ? Icons.folder_outlined
+            : Icons.cloud_done_outlined,
+      ),
+      title: Text(
+        '$label · ${source.name}',
+        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+      ),
+      subtitle: Text(
+        '$comicCount comics synced · ${source.uriOrId}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: PanelPopTheme.mono(11, color: muted),
+      ),
+      trailing: IconButton(
+        tooltip: 'Remove folder',
+        icon: const Icon(Icons.delete_outline, size: 20),
+        onPressed: onRemove,
+      ),
+    );
+  }
+}
+
+class _SmallPillButton extends StatelessWidget {
+  const _SmallPillButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+            width: 1.25,
+          ),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
   }
 }
 

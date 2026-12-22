@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
+import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
+import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 import 'package:skaldfold/features/library/home_screen.dart';
 
@@ -17,35 +19,35 @@ class ComicDetailScreen extends ConsumerWidget {
     final id = int.tryParse(comicId);
     final comics = ref.watch(comicsStreamProvider).valueOrNull ?? const <Comic>[];
     final comic = comics.where((c) => c.id == id).firstOrNull;
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
 
     if (comic == null) {
       return Scaffold(
-        appBar: AppBar(
-          leading: BackButton(
-            onPressed: () =>
-                context.canPop() ? context.pop() : context.go('/home'),
-          ),
-          title: const Text('Comic Detail'),
-        ),
+        appBar: AppBar(leading: const StitchBackButton()),
         body: const Center(child: Text('Comic not found.')),
       );
     }
 
+    final pct = (comicProgress(comic) * 100).round();
+
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () => context.canPop() ? context.pop() : context.go('/home'),
-        ),
-        title: Text(comic.title),
+        leading: const StitchBackButton(),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: StitchBadgePill(label: '$pct% READ', highlighted: true),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
           SizedBox(
-            height: 280,
+            height: 300,
             child: Center(
               child: SizedBox(
-                width: 190,
+                width: 210,
                 child: ComicCard(
                   title: '',
                   progress: comicProgress(comic),
@@ -55,28 +57,36 @@ class ComicDetailScreen extends ConsumerWidget {
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
           Text(
-            comic.title,
-            style: Theme.of(context)
-                .textTheme
-                .headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w900),
+            comic.title.toUpperCase(),
+            textAlign: TextAlign.center,
+            style: PanelPopTheme.display(32),
           ),
-          const SizedBox(height: 6),
-          Text('${comic.author ?? 'Unknown author'} • ${comic.pageCount} pages'),
-          const SizedBox(height: 20),
-          FilledButton.icon(
+          const SizedBox(height: 4),
+          Text(
+            comic.author ?? 'Unknown author',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${comic.pageCount} pages · Page ${comic.currentPage + 1} of ${comic.pageCount}',
+            textAlign: TextAlign.center,
+            style: PanelPopTheme.mono(12, color: muted),
+          ),
+          const SizedBox(height: 24),
+          StitchPrimaryButton(
+            icon: Icons.menu_book,
+            label: comic.currentPage > 0 ? 'Continue Reading' : 'Start Reading',
             onPressed: comic.isMissing
                 ? null
                 : () => context.push('/reader/${comic.id}'),
-            icon: const Icon(Icons.menu_book),
-            label: Text(
-              comic.currentPage > 0 ? 'Continue Reading' : 'Start Reading',
-            ),
           ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
+          const SizedBox(height: 12),
+          StitchOutlinedButton(
+            icon: Icons.playlist_add,
+            label: 'Add to Reading List',
             onPressed: comic.isMissing
                 ? null
                 : () async {
@@ -103,11 +113,11 @@ class ComicDetailScreen extends ConsumerWidget {
                       );
                     }
                   },
-            icon: const Icon(Icons.playlist_add),
-            label: const Text('Add to Reading List'),
           ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
+          const SizedBox(height: 12),
+          StitchOutlinedButton(
+            icon: Icons.queue_play_next,
+            label: 'Add to Current Queue',
             onPressed: comic.isMissing
                 ? null
                 : () async {
@@ -120,8 +130,6 @@ class ComicDetailScreen extends ConsumerWidget {
                       );
                     }
                   },
-            icon: const Icon(Icons.queue_play_next),
-            label: const Text('Add to Current Queue'),
           ),
         ],
       ),
@@ -136,52 +144,105 @@ class CurrentQueueScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final queue =
         ref.watch(currentQueueStreamProvider).valueOrNull ?? const <Comic>[];
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
 
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () => context.canPop() ? context.pop() : context.go('/home'),
-        ),
-        title: const Text('Current Queue'),
+        leading: const StitchBackButton(),
+        centerTitle: true,
+        title: Text('CURRENT QUEUE', style: PanelPopTheme.display(26)),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: StitchBadgePill(
+              label: '${queue.length}',
+              highlighted: true,
+            ),
+          ),
+        ],
       ),
       body: queue.isEmpty
           ? const Center(
-              child: Text('Your reading queue is empty.'),
+              child: Text('No issues queued yet — long-press any comic to queue it up.'),
             )
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                FilledButton.icon(
-                  onPressed: () => context.push('/reader/${queue.first.id}'),
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('Continue Reading'),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        StitchPrimaryButton(
+                          icon: Icons.play_arrow,
+                          label: 'Continue Reading',
+                          onPressed: () =>
+                              context.push('/reader/${queue.first.id}'),
+                        ),
+                        const SizedBox(height: 10),
+                        StitchOutlinedButton(
+                          icon: Icons.playlist_add,
+                          label: 'Convert to Reading List',
+                          onPressed: () async {
+                            final listId = await ref
+                                .read(libraryActionsProvider)
+                                .convertQueueToReadingList('Queue List');
+                            if (context.mounted) {
+                              context.push('/list/$listId');
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final listId = await ref
-                        .read(libraryActionsProvider)
-                        .convertQueueToReadingList('Queue List');
-                    if (context.mounted) {
-                      context.push('/list/$listId');
-                    }
-                  },
-                  icon: const Icon(Icons.bookmark_add_outlined),
-                  label: const Text('Convert to Reading List'),
+                const SizedBox(height: 20),
+                const Text(
+                  'Up Next',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(height: 16),
-                for (final comic in queue)
+                const SizedBox(height: 10),
+                for (final comic in queue) ...[
                   Card(
                     child: ListTile(
-                      title: Text(comic.title),
-                      subtitle:
-                          LinearProgressIndicator(value: comicProgress(comic)),
+                      contentPadding: const EdgeInsets.all(12),
+                      leading: SizedBox(
+                        width: 48,
+                        child: ComicCard(
+                          title: '',
+                          coverWidget: buildCoverWidget(comic),
+                        ),
+                      ),
+                      title: Text(
+                        comic.title,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${comic.author ?? 'Unknown'} · ${comic.pageCount} pages',
+                            style: PanelPopTheme.mono(11, color: muted),
+                          ),
+                          const SizedBox(height: 6),
+                          LinearProgressIndicator(
+                            value: comicProgress(comic),
+                            backgroundColor: Colors.black38,
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              PanelPopTheme.tangerinePop,
+                            ),
+                          ),
+                        ],
+                      ),
                       enabled: !comic.isMissing,
                       onTap: comic.isMissing
                           ? null
                           : () => context.push('/comic/${comic.id}'),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                ],
               ],
             ),
     );
@@ -213,66 +274,109 @@ class ReadingListScreen extends ConsumerWidget {
         ? const <Comic>[]
         : (ref.watch(readingListItemsProvider(numericId)).valueOrNull ??
             const <Comic>[]);
+    final lists =
+        ref.watch(readingListsStreamProvider).valueOrNull ?? const <ReadingList>[];
+    final listName =
+        lists.where((l) => l.id == numericId).firstOrNull?.name ?? 'READING LIST';
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
 
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () => context.canPop() ? context.pop() : context.go('/home'),
-        ),
-        title: const Text('Reading List'),
+        leading: const StitchBackButton(),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: StitchBadgePill(label: '${items.length} ISSUES'),
+          ),
+        ],
       ),
-      body: items.isEmpty
-          ? const Center(child: Text('No comics in this reading list yet.'))
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                FilledButton.icon(
-                  onPressed: numericId == null
-                      ? null
-                      : () async {
-                          await ref
-                              .read(libraryActionsProvider)
-                              .setQueueFromReadingList(numericId);
-                          if (context.mounted) {
-                            context.push('/reader/${items.first.id}');
-                          }
-                        },
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('Start Reading List'),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: numericId == null
-                      ? null
-                      : () async {
-                          await ref
-                              .read(libraryActionsProvider)
-                              .setQueueFromReadingList(numericId);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Replaced Current Queue.'),
-                              ),
-                            );
-                          }
-                        },
-                  icon: const Icon(Icons.queue_play_next),
-                  label: const Text('Make Current Queue'),
-                ),
-                const SizedBox(height: 16),
-                for (final comic in items)
-                  Card(
-                    child: ListTile(
-                      title: Text(comic.title),
-                      subtitle: Text('${comic.pageCount} pages'),
-                      enabled: !comic.isMissing,
-                      onTap: comic.isMissing
-                          ? null
-                          : () => context.push('/comic/${comic.id}'),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(listName.toUpperCase(), style: PanelPopTheme.display(32)),
+          const SizedBox(height: 6),
+          Text(
+            'Starting this list opens the ongoing comic in the Reader and replaces your current queue.',
+            style: TextStyle(fontSize: 13, color: muted),
+          ),
+          const SizedBox(height: 18),
+          if (items.isNotEmpty) ...[
+            StitchPrimaryButton(
+              icon: Icons.play_circle_outline,
+              label: 'Start Reading List',
+              onPressed: numericId == null
+                  ? null
+                  : () async {
+                      await ref
+                          .read(libraryActionsProvider)
+                          .setQueueFromReadingList(numericId);
+                      if (context.mounted) {
+                        context.push('/reader/${items.first.id}');
+                      }
+                    },
+            ),
+            const SizedBox(height: 10),
+            StitchOutlinedButton(
+              icon: Icons.queue_play_next,
+              label: 'Make Current Queue',
+              onPressed: numericId == null
+                  ? null
+                  : () async {
+                      await ref
+                          .read(libraryActionsProvider)
+                          .setQueueFromReadingList(numericId);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Replaced Current Queue.'),
+                          ),
+                        );
+                      }
+                    },
+            ),
+            const SizedBox(height: 22),
+            const Text(
+              'Comics in List',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            for (final comic in items) ...[
+              Card(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.all(12),
+                  leading: SizedBox(
+                    width: 48,
+                    child: ComicCard(
+                      title: '',
+                      coverWidget: buildCoverWidget(comic),
                     ),
                   ),
-              ],
+                  title: Text(
+                    comic.title,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    '${comic.author ?? 'Unknown'} · ${comic.pageCount} pages',
+                    style: PanelPopTheme.mono(11, color: muted),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  enabled: !comic.isMissing,
+                  onTap: comic.isMissing
+                      ? null
+                      : () => context.push('/comic/${comic.id}'),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ] else
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('No comics in this reading list yet.'),
+              ),
             ),
+        ],
+      ),
     );
   }
 }

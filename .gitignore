@@ -78,4 +78,5 @@ pubspec.overrides.yaml
 app.*.symbols
 app.*.map.json
 downloads/
+stitch_exports/
 

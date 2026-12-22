@@ -26,6 +26,14 @@ final appDatabaseProvider = Provider<AppDatabase>((ref) {
   return db;
 });
 
+/// Reactive stream of all linked comic folder sources.
+final comicSourcesStreamProvider = StreamProvider<List<ComicSource>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return (db.select(db.comicSources)
+        ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+      .watch();
+});
+
 /// Reactive stream of all indexed comics.
 final comicsStreamProvider = StreamProvider<List<Comic>>((ref) {
   final db = ref.watch(appDatabaseProvider);
@@ -147,6 +155,33 @@ class LibraryActions {
               ),
             );
       }
+    });
+  }
+
+  /// Deletes a linked folder source and its indexed comic entries.
+  Future<void> removeSource(int sourceId) async {
+    await db.transaction(() async {
+      final sourceComics = await (db.select(db.comics)
+            ..where((t) => t.sourceId.equals(sourceId)))
+          .get();
+      final comicIds = sourceComics.map((c) => c.id).toList();
+      if (comicIds.isNotEmpty) {
+        await (db.delete(db.currentQueue)
+              ..where((t) => t.comicId.isIn(comicIds)))
+            .go();
+        await (db.delete(db.readingListItems)
+              ..where((t) => t.comicId.isIn(comicIds)))
+            .go();
+        await (db.delete(db.cachedFiles)
+              ..where((t) => t.comicId.isIn(comicIds)))
+            .go();
+        await (db.delete(db.comics)
+              ..where((t) => t.sourceId.equals(sourceId)))
+            .go();
+      }
+      await (db.delete(db.comicSources)
+            ..where((t) => t.id.equals(sourceId)))
+          .go();
     });
   }
 

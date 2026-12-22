@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/metadata/metadata_lookup.dart';
 import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 
@@ -194,6 +195,7 @@ class LibraryActions {
     final scanner = FolderScanner(
       database: db,
       coversDirectory: coversDirectory,
+      metadataLookup: GoogleBooksComicMetadataLookup(),
     );
     final sources = await db.select(db.comicSources).get();
 
@@ -232,6 +234,7 @@ class LibraryActions {
     final scanner = FolderScanner(
       database: db,
       coversDirectory: coversDirectory,
+      metadataLookup: GoogleBooksComicMetadataLookup(),
     );
     final sources = await (db.select(db.comicSources)
           ..where((t) => t.kind.equalsValue(SourceKind.local)))

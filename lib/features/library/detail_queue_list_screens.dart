@@ -284,8 +284,18 @@ class ComicDetailScreen extends ConsumerWidget {
                         .addToCurrentQueue(comic.id);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Added "${comic.title}" to queue')),
+                        SnackBar(
+                          content: Text(
+                            'Added "${comic.title}" to queue — downloading in background...',
+                          ),
+                        ),
                       );
+                      final cachedIds =
+                          ref.read(cachedComicIdsProvider).valueOrNull ??
+                              const <int>{};
+                      if (!cachedIds.contains(comic.id)) {
+                        _downloadComicsOffline(context, ref, [comic]);
+                      }
                     }
                   },
           ),

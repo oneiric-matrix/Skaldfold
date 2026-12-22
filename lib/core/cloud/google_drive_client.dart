@@ -1,0 +1,199 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/sync/sync_engine.dart';
+
+const String kGoogleDriveFolderMimeType = 'application/vnd.google-apps.folder';
+const String kSyncFileName = 'skaldfold-sync.json';
+
+/// Exception thrown when a Google Drive REST API v3 call fails.
+class GoogleDriveApiException implements Exception {
+  const GoogleDriveApiException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => 'GoogleDriveApiException($statusCode): $message';
+}
+
+/// Pure-Dart Google Drive REST API v3 client implementing [CloudFolderClient]
+/// for in-app folder browsing and lazy comic downloads.
+class GoogleDriveFolderClient implements CloudFolderClient {
+  GoogleDriveFolderClient({
+    required this.accessTokenProvider,
+    http.Client? httpClient,
+  }) : _client = httpClient ?? http.Client();
+
+  final Future<String> Function() accessTokenProvider;
+  final http.Client _client;
+
+  Future<Map<String, String>> _authHeaders() async {
+    final token = await accessTokenProvider();
+    return {'Authorization': 'Bearer $token'};
+  }
+
+  @override
+  Future<List<CloudEntry>> listChildren(String folderId) async {
+    final escapedId = folderId.replaceAll("'", r"\'");
+    final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
+      'q': "'$escapedId' in parents and trashed = false",
+      'fields': 'files(id,name,mimeType,size)',
+      'orderBy': 'folder,name',
+    });
+    final response = await _client.get(uri, headers: await _authHeaders());
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw GoogleDriveApiException(response.statusCode, response.body);
+    }
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final files = (decoded['files'] as List<dynamic>? ?? const []);
+    return files.map((raw) {
+      final map = raw as Map<String, dynamic>;
+      final mime = map['mimeType'] as String?;
+      final sizeRaw = map['size'];
+      return CloudEntry(
+        id: map['id'] as String,
+        name: map['name'] as String,
+        isFolder: mime == kGoogleDriveFolderMimeType,
+        sizeBytes: sizeRaw == null ? 0 : (int.tryParse('$sizeRaw') ?? 0),
+        mimeType: mime,
+      );
+    }).toList();
+  }
+
+  @override
+  Future<File> downloadFile(String fileId, File destination) async {
+    final uri = Uri.https(
+      'www.googleapis.com',
+      '/drive/v3/files/$fileId',
+      {'alt': 'media'},
+    );
+    final response = await _client.get(uri, headers: await _authHeaders());
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw GoogleDriveApiException(response.statusCode, response.body);
+    }
+    await destination.parent.create(recursive: true);
+    await destination.writeAsBytes(response.bodyBytes);
+    return destination;
+  }
+}
+
+/// Zero-cost async sync transport storing `skaldfold-sync.json` inside the
+/// user's private Google Drive `appDataFolder`.
+class GoogleDriveAppDataSyncTransport implements SyncTransport {
+  GoogleDriveAppDataSyncTransport({
+    required this.accessTokenProvider,
+    http.Client? httpClient,
+  }) : _client = httpClient ?? http.Client();
+
+  final Future<String> Function() accessTokenProvider;
+  final http.Client _client;
+
+  Future<Map<String, String>> _authHeaders() async {
+    final token = await accessTokenProvider();
+    return {'Authorization': 'Bearer $token'};
+  }
+
+  Future<String?> _findSyncFileId() async {
+    final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
+      'spaces': 'appDataFolder',
+      'q': "name = '$kSyncFileName' and trashed = false",
+      'fields': 'files(id,name)',
+      'pageSize': '1',
+    });
+    final response = await _client.get(uri, headers: await _authHeaders());
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw GoogleDriveApiException(response.statusCode, response.body);
+    }
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final files = (decoded['files'] as List<dynamic>? ?? const []);
+    if (files.isEmpty) {
+      return null;
+    }
+    return (files.first as Map<String, dynamic>)['id'] as String?;
+  }
+
+  @override
+  Future<SyncSnapshot?> pull() async {
+    final fileId = await _findSyncFileId();
+    if (fileId == null) {
+      return null;
+    }
+    final uri = Uri.https(
+      'www.googleapis.com',
+      '/drive/v3/files/$fileId',
+      {'alt': 'media'},
+    );
+    final response = await _client.get(uri, headers: await _authHeaders());
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw GoogleDriveApiException(response.statusCode, response.body);
+    }
+    if (response.body.trim().isEmpty) {
+      return null;
+    }
+    return SyncSnapshot.decode(response.body);
+  }
+
+  @override
+  Future<void> push(SyncSnapshot snapshot) async {
+    final existingId = await _findSyncFileId();
+    final payload = snapshot.encode();
+    final headers = await _authHeaders();
+
+    if (existingId != null) {
+      final uri = Uri.https(
+        'www.googleapis.com',
+        '/upload/drive/v3/files/$existingId',
+        {'uploadType': 'media'},
+      );
+      final response = await _client.patch(
+        uri,
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: payload,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw GoogleDriveApiException(response.statusCode, response.body);
+      }
+      return;
+    }
+
+    const boundary = 'skaldfold_sync_boundary';
+    final metadata = jsonEncode({
+      'name': kSyncFileName,
+      'parents': ['appDataFolder'],
+    });
+    final multipartBody = [
+      '--$boundary',
+      'Content-Type: application/json; charset=UTF-8',
+      '',
+      metadata,
+      '--$boundary',
+      'Content-Type: application/json; charset=UTF-8',
+      '',
+      payload,
+      '--$boundary--',
+    ].join('\r\n');
+
+    final uri = Uri.https(
+      'www.googleapis.com',
+      '/upload/drive/v3/files',
+      {'uploadType': 'multipart'},
+    );
+    final response = await _client.post(
+      uri,
+      headers: {
+        ...headers,
+        'Content-Type': 'multipart/related; boundary=$boundary',
+      },
+      body: multipartBody,
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw GoogleDriveApiException(response.statusCode, response.body);
+    }
+  }
+}

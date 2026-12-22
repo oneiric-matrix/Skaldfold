@@ -34,6 +34,50 @@
         window.addEventListener('offline', onChange);
       }
     };
+    window.skaldfoldUnrar = {
+      _mod: null,
+      _wasm: null,
+      _ensureLoaded: async function () {
+        if (!this._mod) {
+          this._mod = await import('./unrar/node-unrar-js.mjs');
+        }
+        if (!this._wasm) {
+          var res = await fetch('./unrar/unrar.wasm');
+          this._wasm = await res.arrayBuffer();
+        }
+      },
+      listEntries: async function (bytes) {
+        await this._ensureLoaded();
+        var data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        var extractor = await this._mod.createExtractorFromData({
+          wasmBinary: this._wasm.slice(0),
+          data: data
+        });
+        var list = extractor.getFileList();
+        var names = [];
+        for (var header of list.fileHeaders) {
+          if (!header.flags.directory) {
+            names.push(header.name.replace(/\\/g, '/'));
+          }
+        }
+        return names;
+      },
+      readEntry: async function (bytes, entryName) {
+        await this._ensureLoaded();
+        var data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        var extractor = await this._mod.createExtractorFromData({
+          wasmBinary: this._wasm.slice(0),
+          data: data
+        });
+        var extracted = extractor.extract({ files: [entryName] });
+        for (var file of extracted.files) {
+          if (file.extraction) {
+            return file.extraction;
+          }
+        }
+        return null;
+      }
+    };
   </script>
   <script>
     window.skaldfoldBlobStore = {

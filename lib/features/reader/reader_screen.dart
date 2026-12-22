@@ -9,6 +9,9 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/archive/comic_archive.dart';
+import 'package:skaldfold/core/archive/web_cbr_archive_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/archive/web_cbr_archive_web.dart'
+    as web_cbr;
 import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/cloud/google_drive_client.dart';
@@ -138,16 +141,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         }
 
         final format = detectArchiveFormat(comic.title, headerBytes: bytes);
-        if (format != ComicArchiveFormat.cbz) {
-          if (mounted) {
-            setState(
-              () => _loadError =
-                  'This comic is a RAR (.cbr) file. In-browser reading currently supports .cbz; .cbr is supported in the Android app.',
-            );
-          }
-          return;
-        }
-        final webArchive = MemoryCbzComicArchive(bytes);
+        final ComicArchive webArchive = format == ComicArchiveFormat.cbz
+            ? MemoryCbzComicArchive(bytes)
+            : web_cbr.createWebCbrArchive(bytes);
         final entries = await webArchive.sortedPageEntries();
         final info = await webArchive.readComicInfo();
         final pageCount = info?.pageCount ?? entries.length;

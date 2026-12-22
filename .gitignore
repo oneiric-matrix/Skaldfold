@@ -12,6 +12,8 @@ jspm_packages/
 .env.production.local
 *.pem
 *.key
+*.jks
+android/key.properties
 
 # Build & Compilation Outputs
 dist/

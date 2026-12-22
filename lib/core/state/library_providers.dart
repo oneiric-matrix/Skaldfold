@@ -1,26 +1,18 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/metadata/cover_ocr.dart';
 import 'package:skaldfold/core/metadata/metadata_lookup.dart';
 import 'package:skaldfold/core/scanner/folder_scanner.dart';
+import 'package:skaldfold/core/state/db_connection_native.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/state/db_connection_web.dart'
+    as db_conn;
 import 'package:skaldfold/data/db/app_database.dart';
 
-/// Opens the persistent on-device SQLite database for Skaldfold.
-AppDatabase openDefaultAppDatabase() {
-  return AppDatabase(
-    LazyDatabase(() async {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File(p.join(dir.path, 'skaldfold.sqlite'));
-      return NativeDatabase.createInBackground(file);
-    }),
-  );
-}
+/// Opens the persistent database for the active platform (native SQLite or Web IndexedDB).
+AppDatabase openDefaultAppDatabase() => db_conn.openDefaultAppDatabase();
 
 /// Provides the active [AppDatabase] (override with an in-memory instance in tests).
 final appDatabaseProvider = Provider<AppDatabase>((ref) {

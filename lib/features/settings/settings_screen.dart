@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -443,7 +444,7 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _pickIcloudFolder(BuildContext context, WidgetRef ref) async {
-    if (!Platform.isIOS) {
+    if (kIsWeb || !Platform.isIOS) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('iCloud Drive folders are only available on iOS/iPadOS.'),

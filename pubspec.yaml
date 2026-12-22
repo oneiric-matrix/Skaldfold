@@ -71,6 +71,11 @@ flutter_launcher_icons:
   image_path: "assets/icon/skaldfold_icon.png"
   adaptive_icon_background: "#F5A623"
   adaptive_icon_foreground: "assets/icon/skaldfold_icon.png"
+  web:
+    generate: true
+    image_path: "assets/icon/skaldfold_icon.png"
+    background_color: "#0C1324"
+    theme_color: "#0C1324"
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

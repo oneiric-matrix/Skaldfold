@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:skaldfold/core/archive/comic_archive.dart';
@@ -347,55 +348,87 @@ class FolderScanner {
       }
     }
 
-    final tmpDir = _resolveTempDirectory();
-    await tmpDir.create(recursive: true);
-
-    var completed = 0;
-    await _runBoundedPool<CloudEntry>(
-      comicEntries,
-      concurrency: maxConcurrency,
-      worker: (entry) async {
-        final ext = p.extension(entry.name).toLowerCase();
-        final tempFile = File(
-          p.join(tmpDir.path, 'scan_${source.id}_${entry.id.hashCode.abs()}$ext'),
-        );
-        final parsedName = parseComicFilename(entry.name);
-        final fallbackTitle = deriveTitleFromFilename(entry.name);
-
-        try {
-          await client.downloadFile(entry.id, tempFile);
-          await _indexArchiveFile(
-            sourceId: source.id,
-            relativeKey: entry.id,
-            filePath: tempFile.path,
-            displayName: entry.name,
-            timestamp: timestamp,
-          );
-          addedOrUpdated++;
-        } on Object catch (e) {
-          errors.add('${entry.name}: $e');
-          // Keep the comic indexed even if download/extraction failed.
+    if (kIsWeb) {
+      var completed = 0;
+      await _runBoundedPool<CloudEntry>(
+        comicEntries,
+        concurrency: maxConcurrency,
+        worker: (entry) async {
+          final parsedName = parseComicFilename(entry.name);
+          final fallbackTitle = deriveTitleFromFilename(entry.name);
+          String? author;
+          try {
+            if (metadataLookup != null) {
+              final enriched = await metadataLookup!.lookup(parsedName);
+              author = enriched?.author;
+            }
+          } on Object {
+            // Best-effort metadata lookup on Web.
+          }
           await database.upsertComicFromScan(
             sourceId: source.id,
             relativePathOrId: entry.id,
             title: fallbackTitle,
+            author: author,
             issueNumber: parsedName.issueNumber,
             now: timestamp,
           );
           addedOrUpdated++;
-        } finally {
-          if (await tempFile.exists()) {
-            try {
-              await tempFile.delete();
-            } on Object {
-              // Best-effort cleanup of temporary archive.
-            }
-          }
           completed++;
           onProgress?.call(completed, comicEntries.length, fallbackTitle);
-        }
-      },
-    );
+        },
+      );
+    } else {
+      final tmpDir = _resolveTempDirectory();
+      await tmpDir.create(recursive: true);
+
+      var completed = 0;
+      await _runBoundedPool<CloudEntry>(
+        comicEntries,
+        concurrency: maxConcurrency,
+        worker: (entry) async {
+          final ext = p.extension(entry.name).toLowerCase();
+          final tempFile = File(
+            p.join(tmpDir.path, 'scan_${source.id}_${entry.id.hashCode.abs()}$ext'),
+          );
+          final parsedName = parseComicFilename(entry.name);
+          final fallbackTitle = deriveTitleFromFilename(entry.name);
+
+          try {
+            await client.downloadFile(entry.id, tempFile);
+            await _indexArchiveFile(
+              sourceId: source.id,
+              relativeKey: entry.id,
+              filePath: tempFile.path,
+              displayName: entry.name,
+              timestamp: timestamp,
+            );
+            addedOrUpdated++;
+          } on Object catch (e) {
+            errors.add('${entry.name}: $e');
+            // Keep the comic indexed even if download/extraction failed.
+            await database.upsertComicFromScan(
+              sourceId: source.id,
+              relativePathOrId: entry.id,
+              title: fallbackTitle,
+              issueNumber: parsedName.issueNumber,
+              now: timestamp,
+            );
+            addedOrUpdated++;
+          } finally {
+            if (await tempFile.exists()) {
+              try {
+                await tempFile.delete();
+              } on Object {
+                // Best-effort cleanup of temporary archive.
+              }
+            }
+            completed++;
+            onProgress?.call(completed, comicEntries.length, fallbackTitle);
+          }
+        },
+      );
+    }
 
     final markedMissing = errors.isNotEmpty && seenIds.isEmpty
         ? 0

@@ -317,6 +317,9 @@ final cachedComicIdsProvider = StreamProvider<Set<int>>((ref) {
 /// Reactive set of comic IDs currently being downloaded for offline reading.
 final downloadingComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
 
+/// Reactive list of comic IDs waiting their turn in the sequential download queue.
+final queuedDownloadIdsProvider = StateProvider<List<int>>((ref) => const []);
+
 final libraryActionsProvider = Provider<LibraryActions>((ref) {
   return LibraryActions(ref.watch(appDatabaseProvider));
 });

@@ -13,6 +13,7 @@ class ComicCard extends StatelessWidget {
     this.isMissing = false,
     this.isSelected = false,
     this.isDownloading = false,
+    this.isDownloadQueued = false,
     this.coverWidget,
     this.onTap,
     this.onLongPress,
@@ -23,6 +24,7 @@ class ComicCard extends StatelessWidget {
   final bool isMissing;
   final bool isSelected;
   final bool isDownloading;
+  final bool isDownloadQueued;
   final Widget? coverWidget;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -107,6 +109,45 @@ class ComicCard extends StatelessWidget {
                               fontSize: 8,
                               fontWeight: FontWeight.w800,
                               color: PanelPopTheme.tangerinePop,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (isDownloadQueued)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: PanelPopTheme.darkSurfaceLowest
+                            .withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: Colors.white54,
+                          width: 1,
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.schedule,
+                            size: 10,
+                            color: Colors.white70,
+                          ),
+                          SizedBox(width: 3),
+                          Text(
+                            'Q',
+                            style: TextStyle(
+                              fontSize: 8,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white70,
                             ),
                           ),
                         ],

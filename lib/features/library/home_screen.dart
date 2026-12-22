@@ -46,6 +46,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _rescanning = false;
+  bool _queueSelectMode = false;
   final Set<int> _selectedIds = {};
 
   void _toggleSelected(int comicId) {
@@ -336,6 +337,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final lists = listsAsync.valueOrNull ?? const <ReadingList>[];
     final queueCount = (queueAsync.valueOrNull ?? const <Comic>[]).length;
     final downloadingIds = ref.watch(downloadingComicIdsProvider);
+    final queuedDownloadIds = ref.watch(queuedDownloadIdsProvider).toSet();
     final reading =
         comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
 
@@ -369,6 +371,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               automaticallyImplyLeading: false,
               title: const SkaldfoldLogo(size: 30),
               actions: [
+          IconButton(
+            tooltip: _queueSelectMode
+                ? 'Exit Queue Selection Mode'
+                : 'Queue Selection Mode',
+            style: _queueSelectMode
+                ? IconButton.styleFrom(
+                    backgroundColor: PanelPopTheme.tangerinePop,
+                    foregroundColor: Colors.black87,
+                  )
+                : null,
+            icon: Icon(
+              _queueSelectMode
+                  ? Icons.playlist_add_check
+                  : Icons.playlist_add_check_outlined,
+            ),
+            onPressed: () {
+              setState(() => _queueSelectMode = !_queueSelectMode);
+            },
+          ),
           IconButton(
             tooltip: 'Downloads',
             icon: const Icon(Icons.download_for_offline_outlined),
@@ -559,10 +580,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   isMissing: comic.isMissing,
                   isSelected: isSelected,
                   isDownloading: downloadingIds.contains(comic.id),
+                  isDownloadQueued: queuedDownloadIds.contains(comic.id),
                   coverWidget: buildCoverWidget(comic),
-                  onTap: () {
+                  onTap: () async {
                     if (_selectedIds.isNotEmpty) {
                       _toggleSelected(comic.id);
+                    } else if (_queueSelectMode) {
+                      await ref
+                          .read(libraryActionsProvider)
+                          .addToCurrentQueue(comic.id);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            duration: const Duration(seconds: 1),
+                            content: Text('Queued "${comic.title}".'),
+                          ),
+                        );
+                      }
                     } else {
                       context.push('/comic/${comic.id}');
                     }

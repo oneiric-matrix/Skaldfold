@@ -45,5 +45,15 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Skaldfold uses the local network to sync reading progress and lists with your other devices on the same Wi-Fi.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_skaldfold._tcp</string>
+	</array>
 </dict>
 </plist>

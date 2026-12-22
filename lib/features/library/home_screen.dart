@@ -226,6 +226,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         automaticallyImplyLeading: false,
         title: const SkaldfoldLogo(size: 30),
         actions: [
+          IconButton(
+            tooltip: 'Downloads',
+            icon: const Icon(Icons.download_for_offline_outlined),
+            onPressed: () => context.push('/downloads'),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: InkWell(

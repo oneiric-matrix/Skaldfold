@@ -5,6 +5,7 @@ import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/features/auth/auth_screens.dart';
 import 'package:skaldfold/features/library/detail_queue_list_screens.dart';
+import 'package:skaldfold/features/library/downloads_screen.dart';
 import 'package:skaldfold/features/library/home_screen.dart';
 import 'package:skaldfold/features/reader/reader_screen.dart';
 import 'package:skaldfold/features/settings/settings_screen.dart';
@@ -48,6 +49,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/queue',
         builder: (_, __) => const CurrentQueueScreen(),
+      ),
+      GoRoute(
+        path: '/downloads',
+        builder: (_, __) => const DownloadsScreen(),
       ),
       GoRoute(
         path: '/list/:id',

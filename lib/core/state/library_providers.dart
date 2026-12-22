@@ -261,6 +261,15 @@ class LibraryActions {
   }
 }
 
+/// Reactive set of comic IDs that have a locally cached offline archive.
+final cachedComicIdsProvider = StreamProvider<Set<int>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return db
+      .select(db.cachedFiles)
+      .watch()
+      .map((rows) => rows.map((r) => r.comicId).toSet());
+});
+
 final libraryActionsProvider = Provider<LibraryActions>((ref) {
   return LibraryActions(ref.watch(appDatabaseProvider));
 });

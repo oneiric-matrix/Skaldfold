@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skaldfold/features/reader/reader_layout.dart';
 import 'package:skaldfold/features/reader/reader_screen.dart';
@@ -57,7 +58,9 @@ void main() {
     testWidgets('single tap toggles back button overlay and LTR/RTL button',
         (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(home: ReaderScreen(comicId: '1', pageCount: 6)),
+        const ProviderScope(
+          child: MaterialApp(home: ReaderScreen(comicId: 'abc', pageCount: 6)),
+        ),
       );
 
       expect(find.byType(BackButton), findsOneWidget);

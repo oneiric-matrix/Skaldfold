@@ -1,23 +1,73 @@
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skaldfold/app.dart';
+import 'package:skaldfold/core/auth/auth_service.dart';
+import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
+import 'package:skaldfold/data/db/app_database.dart';
 
 void main() {
-  testWidgets('App starts in dark mode on Home with Rescan and missing comic',
-      (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: SkaldfoldApp()));
+  testWidgets('Signed-out app starts on Sign In in dark mode', (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          readingListsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          authControllerProvider.overrideWith(
+            (_) => AuthController(enableGoogleSignIn: false),
+          ),
+        ],
+        child: const SkaldfoldApp(),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('SKALDFOLD'), findsOneWidget);
-    expect(find.text('Currently Reading'), findsOneWidget);
-    expect(find.text('Library'), findsOneWidget);
-    expect(find.text('Rescan'), findsOneWidget);
-    expect(find.text('MISSING'), findsOneWidget);
+    expect(find.text('Login with Gmail'), findsOneWidget);
+    expect(find.text('Login with Apple'), findsOneWidget);
 
     final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(materialApp.themeMode, ThemeMode.dark);
+  });
+
+  testWidgets('Signed-in Home shows empty library (no dummy comics)',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          readingListsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          authControllerProvider.overrideWith(
+            (_) => AuthController(
+              initialSession: const AuthSession(
+                username: 'skald',
+                email: 'skald@example.com',
+                provider: AuthProviderKind.local,
+              ),
+              enableGoogleSignIn: false,
+            ),
+          ),
+        ],
+        child: const SkaldfoldApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Library'), findsOneWidget);
+    expect(find.text('Rescan'), findsOneWidget);
+    expect(find.text('No comics yet'), findsOneWidget);
+    expect(find.text('Rune Keepers #1'), findsNothing);
+    expect(find.text('Hollow Creek'), findsNothing);
   });
 
   testWidgets('Missing ComicCard ignores tap and long-press', (tester) async {
@@ -49,7 +99,29 @@ void main() {
   });
 
   testWidgets('Settings toggles dark/light mode', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: SkaldfoldApp()));
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          readingListsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          authControllerProvider.overrideWith(
+            (_) => AuthController(
+              initialSession: const AuthSession(
+                username: 'skald',
+                email: 'skald@example.com',
+                provider: AuthProviderKind.local,
+              ),
+              enableGoogleSignIn: false,
+            ),
+          ),
+        ],
+        child: const SkaldfoldApp(),
+      ),
+    );
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Settings'));

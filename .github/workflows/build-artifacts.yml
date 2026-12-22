@@ -1,5 +1,9 @@
 name: Build APK & Unsigned IPA
 
+concurrency:
+  group: build-artifacts-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
   push:

@@ -1,13 +1,14 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 /// Requests runtime storage permission on Android when needed to scan folders.
 ///
 /// Returns `true` if access is granted (or not required on the current OS).
 Future<bool> ensureFolderAccessPermission() async {
-  if (!Platform.isAndroid) {
+  if (kIsWeb || !Platform.isAndroid) {
     return true;
   }
   final manageStatus = await Permission.manageExternalStorage.status;

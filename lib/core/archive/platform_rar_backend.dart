@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:skaldfold/core/archive/comic_archive.dart';
 
@@ -54,7 +55,7 @@ class PlatformRarBackend implements RarBackend {
 
 /// Returns the default [RarBackend] for the current runtime platform.
 RarBackend defaultRarBackend() {
-  if (Platform.isAndroid) {
+  if (!kIsWeb && Platform.isAndroid) {
     return PlatformRarBackend();
   }
   return const UnimplementedRarBackend();

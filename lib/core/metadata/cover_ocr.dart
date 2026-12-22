@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// A single recognized line of text returned by on-device cover OCR.
@@ -37,7 +38,7 @@ class PlatformCoverTextRecognizer implements CoverTextRecognizer {
 
   @override
   Future<List<OcrTextLine>> recognizeText(String imagePath) async {
-    if (!Platform.isAndroid) {
+    if (kIsWeb || !Platform.isAndroid) {
       return const [];
     }
     try {

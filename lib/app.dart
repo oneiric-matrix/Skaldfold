@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
+import 'package:skaldfold/core/widgets/connectivity_banner.dart';
 import 'package:skaldfold/features/auth/auth_screens.dart';
 import 'package:skaldfold/features/library/detail_queue_list_screens.dart';
 import 'package:skaldfold/features/library/downloads_screen.dart';
@@ -89,6 +90,8 @@ class SkaldfoldApp extends ConsumerWidget {
       darkTheme: PanelPopTheme.dark(),
       themeMode: themeMode,
       routerConfig: router,
+      builder: (context, child) =>
+          ConnectivityBanner(child: child ?? const SizedBox.shrink()),
     );
   }
 }

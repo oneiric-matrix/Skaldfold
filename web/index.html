@@ -24,7 +24,17 @@
 
   <title>Skaldfold</title>
   <link rel="manifest" href="manifest.json">
-  <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/sql-wasm.js"></script>
+  <script src="sql-wasm.js"></script>
+  <script>
+    window.skaldfoldConnectivity = {
+      isOnline: function () { return navigator.onLine !== false; },
+      subscribe: function (callback) {
+        var onChange = function () { callback(navigator.onLine !== false); };
+        window.addEventListener('online', onChange);
+        window.addEventListener('offline', onChange);
+      }
+    };
+  </script>
   <script>
     window.skaldfoldBlobStore = {
       _open: function () {

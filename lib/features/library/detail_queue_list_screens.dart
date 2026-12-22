@@ -5,11 +5,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/cloud/google_drive_client.dart';
+import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/cloud/web_comic_store_web.dart'
+    as web_store;
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
@@ -27,13 +31,65 @@ Future<void> _downloadComicsOffline(
     return;
   }
   if (kIsWeb) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Offline file caching is currently supported in the Android app. Browser offline cache for large CBR/CBZ files is coming next.',
+    final db = ref.read(appDatabaseProvider);
+    final sources = await db.select(db.comicSources).get();
+    final sourceById = {for (final s in sources) s.id: s};
+    final driveComics = comics
+        .where((c) => sourceById[c.sourceId]?.kind == SourceKind.googleDrive)
+        .toList();
+    if (driveComics.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No Google Drive comics to download.')),
+        );
+      }
+      return;
+    }
+    final token = await ref
+        .read(authControllerProvider.notifier)
+        .requireGoogleAccessToken();
+    var ok = 0;
+    var failed = 0;
+    final now = DateTime.now().toUtc();
+    for (final comic in driveComics) {
+      try {
+        final uri = Uri.https(
+          'www.googleapis.com',
+          '/drive/v3/files/${comic.relativePathOrId}',
+          {'alt': 'media', 'supportsAllDrives': 'true'},
+        );
+        final response = await http.get(
+          uri,
+          headers: {'Authorization': 'Bearer $token'},
+        );
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          failed++;
+          continue;
+        }
+        await web_store.saveWebArchive(comic.id, response.bodyBytes);
+        await db.into(db.cachedFiles).insertOnConflictUpdate(
+              CachedFilesCompanion.insert(
+                comicId: Value(comic.id),
+                localPath: 'idb://comic_${comic.id}',
+                sizeBytes: response.bodyBytes.length,
+                lastOpenedAt: Value(now),
+              ),
+            );
+        ok++;
+      } on Object {
+        failed++;
+      }
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saved $ok of ${driveComics.length} comic(s) to browser offline storage'
+            '${failed > 0 ? ' ($failed failed)' : ''}.',
+          ),
         ),
-      ),
-    );
+      );
+    }
     return;
   }
   final db = ref.read(appDatabaseProvider);

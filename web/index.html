@@ -25,6 +25,50 @@
   <title>Skaldfold</title>
   <link rel="manifest" href="manifest.json">
   <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/sql-wasm.js"></script>
+  <script>
+    window.skaldfoldBlobStore = {
+      _open: function () {
+        return new Promise(function (resolve, reject) {
+          var req = indexedDB.open('skaldfold_comics_blobs', 1);
+          req.onupgradeneeded = function (e) {
+            var db = e.target.result;
+            if (!db.objectStoreNames.contains('archives')) {
+              db.createObjectStore('archives');
+            }
+          };
+          req.onsuccess = function (e) { resolve(e.target.result); };
+          req.onerror = function (e) { reject(e.target.error); };
+        });
+      },
+      put: async function (key, bytes) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readwrite');
+          tx.objectStore('archives').put(bytes, key);
+          tx.oncomplete = function () { db.close(); resolve(); };
+          tx.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      },
+      get: async function (key) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readonly');
+          var req = tx.objectStore('archives').get(key);
+          req.onsuccess = function () { db.close(); resolve(req.result || null); };
+          req.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      },
+      del: async function (key) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readwrite');
+          tx.objectStore('archives').delete(key);
+          tx.oncomplete = function () { db.close(); resolve(); };
+          tx.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      }
+    };
+  </script>
 </head>
 <body style="background-color: #0C1324;">
   <script src="flutter_bootstrap.js" async></script>

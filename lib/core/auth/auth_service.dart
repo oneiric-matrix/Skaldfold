@@ -297,12 +297,24 @@ class AuthController extends StateNotifier<AuthSession?> {
     if (!enableGoogleSignIn) {
       throw const AuthException('Google account is not linked.');
     }
-    if (!_googleInitialized) {
-      await GoogleSignIn.instance.initialize(
-        serverClientId: kGoogleServerClientId,
-      );
-      _googleInitialized = true;
+    await ensureGoogleInitialized();
+
+    if (kIsWeb) {
+      final auth = await GoogleSignIn.instance.authorizationClient
+          .authorizeScopes(kGoogleDriveScopes);
+      final token = auth.accessToken;
+      final current = state;
+      if (current != null) {
+        state = AuthSession(
+          username: current.username,
+          email: current.email,
+          provider: current.provider,
+          googleAccessToken: token,
+        );
+      }
+      return token;
     }
+
     final account = await GoogleSignIn.instance.authenticate(
       scopeHint: kGoogleDriveScopes,
     );

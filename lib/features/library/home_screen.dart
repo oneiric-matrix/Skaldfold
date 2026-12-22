@@ -338,6 +338,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final queueCount = (queueAsync.valueOrNull ?? const <Comic>[]).length;
     final downloadingIds = ref.watch(downloadingComicIdsProvider);
     final queuedDownloadIds = ref.watch(queuedDownloadIdsProvider).toSet();
+    final cachedIds =
+        ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
     final reading =
         comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
 
@@ -581,6 +583,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   isSelected: isSelected,
                   isDownloading: downloadingIds.contains(comic.id),
                   isDownloadQueued: queuedDownloadIds.contains(comic.id),
+                  isDownloaded: cachedIds.contains(comic.id),
                   coverWidget: buildCoverWidget(comic),
                   onTap: () async {
                     if (_selectedIds.isNotEmpty) {

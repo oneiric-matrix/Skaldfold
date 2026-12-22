@@ -14,6 +14,7 @@ class ComicCard extends StatelessWidget {
     this.isSelected = false,
     this.isDownloading = false,
     this.isDownloadQueued = false,
+    this.isDownloaded = false,
     this.coverWidget,
     this.onTap,
     this.onLongPress,
@@ -25,6 +26,7 @@ class ComicCard extends StatelessWidget {
   final bool isSelected;
   final bool isDownloading;
   final bool isDownloadQueued;
+  final bool isDownloaded;
   final Widget? coverWidget;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -151,6 +153,28 @@ class ComicCard extends StatelessWidget {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                  )
+                else if (isDownloaded)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: PanelPopTheme.darkSurfaceLowest
+                            .withValues(alpha: 0.85),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: PanelPopTheme.tangerinePop,
+                          width: 1,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.offline_pin,
+                        size: 12,
+                        color: PanelPopTheme.tangerinePop,
                       ),
                     ),
                   ),

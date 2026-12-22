@@ -30,8 +30,24 @@ Future<void> _downloadComicsOffline(
   if (comics.isEmpty) {
     return;
   }
+  final db = ref.read(appDatabaseProvider);
+  final existingCached = await db.select(db.cachedFiles).get();
+  final cachedIds = existingCached.map((e) => e.comicId).toSet();
+  final uncachedComics =
+      comics.where((c) => !cachedIds.contains(c.id)).toList();
+  if (uncachedComics.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Already downloaded for offline reading.'),
+        ),
+      );
+    }
+    return;
+  }
+  comics = uncachedComics;
+
   if (kIsWeb) {
-    final db = ref.read(appDatabaseProvider);
     final sources = await db.select(db.comicSources).get();
     final sourceById = {for (final s in sources) s.id: s};
     final driveComics = comics
@@ -99,7 +115,6 @@ Future<void> _downloadComicsOffline(
     }
     return;
   }
-  final db = ref.read(appDatabaseProvider);
   final sources = await db.select(db.comicSources).get();
   final sourceById = {for (final s in sources) s.id: s};
 

@@ -19,8 +19,13 @@ class _FakeDriveClient implements CloudFolderClient {
   }
 
   @override
-  Future<File> downloadFile(String fileId, File destination) =>
-      throw UnimplementedError();
+  Future<File> downloadFile(String fileId, File destination) async {
+    final archive = Archive()
+      ..addFile(ArchiveFile('001.jpg', 4, [0xFF, 0xD8, 0xFF, 0xE0]));
+    await destination.parent.create(recursive: true);
+    await destination.writeAsBytes(ZipEncoder().encode(archive));
+    return destination;
+  }
 }
 
 void main() {

@@ -101,12 +101,23 @@ class GoogleDriveFolderClient implements CloudFolderClient {
       '/drive/v3/files/$fileId',
       {'alt': 'media', 'supportsAllDrives': 'true'},
     );
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final request = http.Request('GET', uri);
+    request.headers.addAll(await _authHeaders());
+    final response = await _client.send(request);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw GoogleDriveApiException(response.statusCode, response.body);
+      final body = await response.stream.bytesToString();
+      throw GoogleDriveApiException(response.statusCode, body);
     }
     await destination.parent.create(recursive: true);
-    await destination.writeAsBytes(response.bodyBytes);
+    final sink = destination.openWrite();
+    try {
+      await response.stream.pipe(sink);
+    } on Object {
+      if (await destination.exists()) {
+        await destination.delete();
+      }
+      rethrow;
+    }
     return destination;
   }
 

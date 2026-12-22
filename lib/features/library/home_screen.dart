@@ -55,11 +55,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     setState(() => _rescanning = true);
     try {
       Directory? coversDir;
+      Directory? tempDir;
       try {
         final docs = await getApplicationDocumentsDirectory();
         coversDir = Directory(p.join(docs.path, 'covers'));
+        final cache = await getTemporaryDirectory();
+        tempDir = Directory(p.join(cache.path, 'scan_tmp'));
       } on Object {
         coversDir = null;
+        tempDir = null;
       }
       final session = ref.read(authControllerProvider);
       final driveClient = session?.isGoogleLinked == true
@@ -71,6 +75,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           : null;
       final result = await ref.read(libraryActionsProvider).rescanAllSources(
             coversDirectory: coversDir,
+            tempDirectory: tempDir,
             googleDriveClient: driveClient,
           );
       if (mounted) {

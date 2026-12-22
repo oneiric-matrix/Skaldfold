@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/metadata/cover_ocr.dart';
 import 'package:skaldfold/core/metadata/metadata_lookup.dart';
 import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/data/db/app_database.dart';
@@ -190,11 +191,15 @@ class LibraryActions {
   /// Rescans all registered local and Google Drive folder sources.
   Future<ScanResult> rescanAllSources({
     Directory? coversDirectory,
+    Directory? tempDirectory,
     CloudFolderClient? googleDriveClient,
+    ScanProgressCallback? onProgress,
   }) async {
     final scanner = FolderScanner(
       database: db,
       coversDirectory: coversDirectory,
+      tempDirectory: tempDirectory,
+      coverOcr: PlatformCoverTextRecognizer(),
       metadataLookup: OpenLibraryComicMetadataLookup(),
     );
     final sources = await db.select(db.comicSources).get();
@@ -204,7 +209,10 @@ class LibraryActions {
     final errors = <String>[];
     for (final source in sources) {
       if (source.kind == SourceKind.local) {
-        final res = await scanner.scanLocalSource(source);
+        final res = await scanner.scanLocalSource(
+          source,
+          onProgress: onProgress,
+        );
         added += res.addedOrUpdatedCount;
         missing += res.markedMissingCount;
         errors.addAll(res.errors);
@@ -215,8 +223,11 @@ class LibraryActions {
           );
           continue;
         }
-        final res =
-            await scanner.scanGoogleDriveSource(source, googleDriveClient);
+        final res = await scanner.scanGoogleDriveSource(
+          source,
+          googleDriveClient,
+          onProgress: onProgress,
+        );
         added += res.addedOrUpdatedCount;
         missing += res.markedMissingCount;
         errors.addAll(res.errors);
@@ -234,6 +245,7 @@ class LibraryActions {
     final scanner = FolderScanner(
       database: db,
       coversDirectory: coversDirectory,
+      coverOcr: PlatformCoverTextRecognizer(),
       metadataLookup: OpenLibraryComicMetadataLookup(),
     );
     final sources = await (db.select(db.comicSources)

@@ -13,6 +13,7 @@ import 'package:skaldfold/core/widgets/comic_card.dart';
 import 'package:skaldfold/core/widgets/skaldfold_logo.dart';
 import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
+import 'package:skaldfold/features/library/detail_queue_list_screens.dart';
 
 /// Computes reading progress fraction (0.0–1.0) for a [Comic].
 double comicProgress(Comic comic) {
@@ -67,10 +68,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       await actions.addToCurrentQueue(id);
     }
     if (mounted) {
+      final allComics =
+          ref.read(comicsStreamProvider).valueOrNull ?? const <Comic>[];
+      final selectedComics =
+          allComics.where((c) => ids.contains(c.id)).toList();
       setState(() => _selectedIds.clear());
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Added ${ids.length} comic(s) to queue.')),
+        SnackBar(
+          content: Text(
+            'Added ${ids.length} comic(s) to queue — downloading...',
+          ),
+        ),
       );
+      if (selectedComics.isNotEmpty) {
+        downloadComicsOffline(context, ref, selectedComics);
+      }
     }
   }
 
@@ -596,9 +608,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             duration: const Duration(seconds: 1),
-                            content: Text('Queued "${comic.title}".'),
+                            content: Text(
+                              'Queued "${comic.title}" — downloading...',
+                            ),
                           ),
                         );
+                        downloadComicsOffline(context, ref, [comic]);
                       }
                     } else {
                       context.push('/comic/${comic.id}');

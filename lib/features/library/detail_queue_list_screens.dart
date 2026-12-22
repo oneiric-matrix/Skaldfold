@@ -22,7 +22,7 @@ import 'package:skaldfold/data/db/app_database.dart';
 import 'package:skaldfold/features/library/home_screen.dart';
 
 /// Downloads one or more Google Drive comics into the local offline cache.
-Future<void> _downloadComicsOffline(
+Future<void> downloadComicsOffline(
   BuildContext context,
   WidgetRef ref,
   List<Comic> comics,
@@ -265,7 +265,7 @@ class ComicDetailScreen extends ConsumerWidget {
                         : 'Download for Offline'),
                 onPressed: comic.isMissing || isCached || isDownloading
                     ? null
-                    : () => _downloadComicsOffline(context, ref, [comic]),
+                    : () => downloadComicsOffline(context, ref, [comic]),
               );
             },
           ),
@@ -322,7 +322,7 @@ class ComicDetailScreen extends ConsumerWidget {
                           ref.read(cachedComicIdsProvider).valueOrNull ??
                               const <int>{};
                       if (!cachedIds.contains(comic.id)) {
-                        _downloadComicsOffline(context, ref, [comic]);
+                        downloadComicsOffline(context, ref, [comic]);
                       }
                     }
                   },
@@ -381,7 +381,7 @@ class CurrentQueueScreen extends ConsumerWidget {
                           icon: Icons.download,
                           label: 'Download All',
                           onPressed: () =>
-                              _downloadComicsOffline(context, ref, queue),
+                              downloadComicsOffline(context, ref, queue),
                         ),
                         const SizedBox(height: 10),
                         StitchOutlinedButton(
@@ -557,7 +557,7 @@ class ReadingListScreen extends ConsumerWidget {
             StitchOutlinedButton(
               icon: Icons.download,
               label: 'Download All',
-              onPressed: () => _downloadComicsOffline(context, ref, items),
+              onPressed: () => downloadComicsOffline(context, ref, items),
             ),
             const SizedBox(height: 10),
             StitchOutlinedButton(

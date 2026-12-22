@@ -364,50 +364,85 @@ class CurrentQueueScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 20),
                 const Text(
-                  'Up Next',
+                  'Up Next (hold & drag to reorder)',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 10),
-                for (final comic in queue) ...[
-                  Card(
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.all(12),
-                      leading: SizedBox(
-                        width: 48,
-                        child: ComicCard(
-                          title: '',
-                          coverWidget: buildCoverWidget(comic),
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: queue.length,
+                  onReorder: (oldIndex, newIndex) {
+                    ref
+                        .read(libraryActionsProvider)
+                        .reorderCurrentQueue(oldIndex, newIndex);
+                  },
+                  itemBuilder: (context, index) {
+                    final comic = queue[index];
+                    return ReorderableDelayedDragStartListener(
+                      key: ValueKey('queue_item_${comic.id}'),
+                      index: index,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Card(
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.all(12),
+                            leading: SizedBox(
+                              width: 48,
+                              child: ComicCard(
+                                title: '',
+                                coverWidget: buildCoverWidget(comic),
+                              ),
+                            ),
+                            title: Text(
+                              comic.title,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${comic.author ?? 'Unknown'} · ${comic.pageCount} pages',
+                                  style: PanelPopTheme.mono(11, color: muted),
+                                ),
+                                const SizedBox(height: 6),
+                                LinearProgressIndicator(
+                                  value: comicProgress(comic),
+                                  backgroundColor: Colors.black38,
+                                  valueColor:
+                                      const AlwaysStoppedAnimation<Color>(
+                                    PanelPopTheme.tangerinePop,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Remove from queue',
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: () {
+                                    ref
+                                        .read(libraryActionsProvider)
+                                        .removeFromCurrentQueue(comic.id);
+                                  },
+                                ),
+                                const Icon(Icons.drag_handle),
+                              ],
+                            ),
+                            enabled: !comic.isMissing,
+                            onTap: comic.isMissing
+                                ? null
+                                : () => context.push('/comic/${comic.id}'),
+                          ),
                         ),
                       ),
-                      title: Text(
-                        comic.title,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${comic.author ?? 'Unknown'} · ${comic.pageCount} pages',
-                            style: PanelPopTheme.mono(11, color: muted),
-                          ),
-                          const SizedBox(height: 6),
-                          LinearProgressIndicator(
-                            value: comicProgress(comic),
-                            backgroundColor: Colors.black38,
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                              PanelPopTheme.tangerinePop,
-                            ),
-                          ),
-                        ],
-                      ),
-                      enabled: !comic.isMissing,
-                      onTap: comic.isMissing
-                          ? null
-                          : () => context.push('/comic/${comic.id}'),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
+                    );
+                  },
+                ),
               ],
             ),
     );

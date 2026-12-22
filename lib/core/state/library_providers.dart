@@ -82,6 +82,50 @@ class LibraryActions {
         );
   }
 
+  /// Removes [comicId] from the current reading queue and compacts positions.
+  Future<void> removeFromCurrentQueue(int comicId) async {
+    await db.transaction(() async {
+      await (db.delete(db.currentQueue)
+            ..where((t) => t.comicId.equals(comicId)))
+          .go();
+      final remaining = await (db.select(db.currentQueue)
+            ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+          .get();
+      for (var i = 0; i < remaining.length; i++) {
+        await (db.update(db.currentQueue)
+              ..where((t) => t.comicId.equals(remaining[i].comicId)))
+            .write(CurrentQueueCompanion(position: Value(i)));
+      }
+    });
+  }
+
+  /// Reorders the current reading queue from [oldIndex] to [newIndex] and
+  /// persists the new order to the local database.
+  Future<void> reorderCurrentQueue(int oldIndex, int newIndex) async {
+    await db.transaction(() async {
+      final items = await (db.select(db.currentQueue)
+            ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+          .get();
+      if (oldIndex < 0 || oldIndex >= items.length) {
+        return;
+      }
+      var targetIndex = newIndex;
+      if (oldIndex < targetIndex) {
+        targetIndex -= 1;
+      }
+      if (targetIndex < 0 || targetIndex >= items.length) {
+        return;
+      }
+      final moved = items.removeAt(oldIndex);
+      items.insert(targetIndex, moved);
+      for (var i = 0; i < items.length; i++) {
+        await (db.update(db.currentQueue)
+              ..where((t) => t.comicId.equals(items[i].comicId)))
+            .write(CurrentQueueCompanion(position: Value(i)));
+      }
+    });
+  }
+
   /// Creates a new reading list and returns its generated ID.
   Future<int> createReadingList(String name) {
     final trimmed = name.trim();

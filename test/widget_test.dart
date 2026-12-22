@@ -9,7 +9,8 @@ import 'package:skaldfold/core/widgets/comic_card.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 
 void main() {
-  testWidgets('Signed-out app starts on Sign In in dark mode', (tester) async {
+  testWidgets('Signed-out app starts on Stitch Sign In in dark mode',
+      (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
@@ -19,6 +20,8 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
           readingListsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          currentQueueStreamProvider.overrideWith((_) => Stream.value(const [])),
+          comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
           authControllerProvider.overrideWith(
             (_) => AuthController(enableGoogleSignIn: false),
           ),
@@ -28,7 +31,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('SKALDFOLD'), findsOneWidget);
+    expect(find.text('WELCOME BACK TO SKALDFOLD'), findsOneWidget);
+    expect(find.text('ISSUE #01'), findsOneWidget);
     expect(find.text('Login with Gmail'), findsOneWidget);
     expect(find.text('Login with Apple'), findsOneWidget);
 
@@ -47,6 +51,8 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
           readingListsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          currentQueueStreamProvider.overrideWith((_) => Stream.value(const [])),
+          comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
           authControllerProvider.overrideWith(
             (_) => AuthController(
               initialSession: const AuthSession(
@@ -63,11 +69,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Library'), findsOneWidget);
+    expect(find.text('LIBRARY'), findsOneWidget);
     expect(find.text('Rescan'), findsOneWidget);
     expect(find.text('No comics yet'), findsOneWidget);
-    expect(find.text('Rune Keepers #1'), findsNothing);
-    expect(find.text('Hollow Creek'), findsNothing);
+    expect(find.text('Queue (0)'), findsOneWidget);
   });
 
   testWidgets('Missing ComicCard ignores tap and long-press', (tester) async {
@@ -98,7 +103,8 @@ void main() {
     expect(longPressed, isFalse);
   });
 
-  testWidgets('Settings toggles dark/light mode', (tester) async {
+  testWidgets('Settings toggles dark/light mode via Switch to Light button',
+      (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
@@ -108,6 +114,8 @@ void main() {
           appDatabaseProvider.overrideWithValue(db),
           comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
           readingListsStreamProvider.overrideWith((_) => Stream.value(const [])),
+          currentQueueStreamProvider.overrideWith((_) => Stream.value(const [])),
+          comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
           authControllerProvider.overrideWith(
             (_) => AuthController(
               initialSession: const AuthSession(
@@ -124,15 +132,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Dark Mode'), findsOneWidget);
-    expect(find.text('Dark (Default)'), findsOneWidget);
-
-    await tester.tap(find.byType(Switch));
+    expect(find.text('Switch to Light'), findsOneWidget);
+    await tester.tap(find.text('Switch to Light'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Light'), findsOneWidget);
+    expect(find.text('Switch to Dark'), findsOneWidget);
   });
 }

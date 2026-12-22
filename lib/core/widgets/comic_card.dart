@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/skaldfold_logo.dart';
 
-/// Displays a comic cover with optional bottom progress bar and missing-file
-/// greyed-out state (which disables both tap and long-press interactions).
+/// Displays a comic cover matching the Stitch PanelPop design system:
+/// `12px` rounded panel, crisp border, Tangerine bottom progress bar, and
+/// greyed-out non-interactive missing state.
 class ComicCard extends StatelessWidget {
   const ComicCard({
     super.key,
@@ -27,7 +28,7 @@ class ComicCard extends StatelessWidget {
     final clampedProgress = progress.clamp(0.0, 1.0);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final borderColor =
-        isDark ? const Color(0xFF2E3546) : PanelPopTheme.lightInk;
+        isDark ? PanelPopTheme.darkBorder : PanelPopTheme.lightBorder;
 
     Widget cardBody = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -35,9 +36,11 @@ class ComicCard extends StatelessWidget {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: isDark ? PanelPopTheme.darkCard : const Color(0xFFE7DFCF),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: borderColor, width: 2),
+              color: isDark
+                  ? PanelPopTheme.darkSurface
+                  : PanelPopTheme.lightSurfaceLow,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: borderColor, width: 1.5),
             ),
             clipBehavior: Clip.antiAlias,
             child: Stack(
@@ -45,7 +48,7 @@ class ComicCard extends StatelessWidget {
               children: [
                 coverWidget ??
                     const Center(
-                      child: SkaldfoldLogo(size: 40, showWordmark: false),
+                      child: SkaldfoldLogo(size: 38, showWordmark: false),
                     ),
                 if (clampedProgress > 0)
                   Positioned(
@@ -57,7 +60,7 @@ class ComicCard extends StatelessWidget {
                       minHeight: 5,
                       backgroundColor: Colors.black54,
                       valueColor: const AlwaysStoppedAnimation<Color>(
-                        PanelPopTheme.runeAmber,
+                        PanelPopTheme.tangerinePop,
                       ),
                     ),
                   ),
@@ -72,14 +75,14 @@ class ComicCard extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: Colors.black87,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                      child: const Text(
+                      child: Text(
                         'MISSING',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
+                        style: PanelPopTheme.mono(
+                          8,
                           color: Colors.white70,
+                          weight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -88,19 +91,21 @@ class ComicCard extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: isMissing
-                ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45)
-                : Theme.of(context).colorScheme.onSurface,
+        if (title.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: isMissing
+                  ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45)
+                  : Theme.of(context).colorScheme.onSurface,
+            ),
           ),
-        ),
+        ],
       ],
     );
 
@@ -112,7 +117,7 @@ class ComicCard extends StatelessWidget {
           0.2126, 0.7152, 0.0722, 0, 0,
           0, 0, 0, 1, 0,
         ]),
-        child: Opacity(opacity: 0.55, child: cardBody),
+        child: Opacity(opacity: 0.5, child: cardBody),
       );
       return IgnorePointer(child: cardBody);
     }

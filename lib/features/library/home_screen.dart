@@ -9,6 +9,7 @@ import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
 import 'package:skaldfold/core/widgets/skaldfold_logo.dart';
+import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 
 /// Computes reading progress fraction (0.0–1.0) for a [Comic].
@@ -62,12 +63,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           .read(libraryActionsProvider)
           .rescanAllLocalSources(coversDirectory: coversDir);
       if (mounted) {
+        final detail = result.errors.isNotEmpty
+            ? '\n${result.errors.take(2).join('\n')}'
+            : '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
+            duration: Duration(seconds: result.errors.isNotEmpty ? 6 : 3),
             content: Text(
               'Scan complete: ${result.addedOrUpdatedCount} found, '
               '${result.markedMissingCount} missing'
-              '${result.errors.isNotEmpty ? ' (${result.errors.length} errors)' : ''}.',
+              '${result.errors.isNotEmpty ? ' (${result.errors.length} errors)' : ''}.$detail',
             ),
           ),
         );
@@ -188,12 +193,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final comicsAsync = ref.watch(comicsStreamProvider);
     final listsAsync = ref.watch(readingListsStreamProvider);
+    final queueAsync = ref.watch(currentQueueStreamProvider);
     final isTablet =
         MediaQuery.sizeOf(context).width >= PanelPopTheme.tabletBreakpoint;
-    final columns = isTablet ? 4 : 2;
+    final columns = isTablet ? 4 : 3;
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
 
     final comics = comicsAsync.valueOrNull ?? const <Comic>[];
     final lists = listsAsync.valueOrNull ?? const <ReadingList>[];
+    final queueCount = (queueAsync.valueOrNull ?? const <Comic>[]).length;
     final reading =
         comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
 
@@ -202,32 +210,62 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         automaticallyImplyLeading: false,
         title: const SkaldfoldLogo(size: 30),
         actions: [
-          IconButton(
-            tooltip: 'Current Queue',
-            icon: const Icon(Icons.queue_play_next),
-            onPressed: () => context.push('/queue'),
-          ),
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => context.push('/settings'),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: InkWell(
+              onTap: () => context.push('/queue'),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                    width: 1.25,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.queue_play_next, size: 16),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Queue ($queueCount)',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ],
       ),
+      bottomNavigationBar: const StitchBottomNav(currentIndex: 0),
       body: ListView(
         padding: EdgeInsets.all(isTablet ? 24 : 16),
         children: [
           if (reading.isNotEmpty) ...[
-            Text(
-              'Currently Reading',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w900),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'CURRENTLY READING',
+                  style: PanelPopTheme.display(isTablet ? 30 : 25),
+                ),
+                Text(
+                  '${reading.length} ACTIVE',
+                  style: PanelPopTheme.mono(11, color: muted),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             SizedBox(
-              height: isTablet ? 260 : 210,
+              height: isTablet ? 280 : 240,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: reading.length,
@@ -235,7 +273,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 itemBuilder: (context, index) {
                   final comic = reading[index];
                   return SizedBox(
-                    width: isTablet ? 160 : 130,
+                    width: isTablet ? 175 : 155,
                     child: ComicCard(
                       title: comic.title,
                       progress: comicProgress(comic),
@@ -252,24 +290,56 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ],
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                'Library',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w900),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'LIBRARY',
+                    style: PanelPopTheme.display(isTablet ? 30 : 25),
+                  ),
+                  Text(
+                    'Hold comic to queue',
+                    style: TextStyle(fontSize: 12, color: muted),
+                  ),
+                ],
               ),
-              OutlinedButton.icon(
-                onPressed: _rescanning ? null : _handleRescan,
-                icon: _rescanning
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh, size: 18),
-                label: const Text('Rescan'),
+              InkWell(
+                onTap: _rescanning ? null : _handleRescan,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: 1.25,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _rescanning
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh, size: 16),
+                      const SizedBox(width: 6),
+                      const Text(
+                        'Rescan',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
@@ -280,22 +350,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   children: [
-                    const Icon(Icons.folder_open, size: 40),
-                    const SizedBox(height: 12),
+                    const Icon(Icons.folder_open, size: 38),
+                    const SizedBox(height: 10),
                     const Text(
                       'No comics yet',
-                      style: TextStyle(fontWeight: FontWeight.w800),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
+                    Text(
                       'Add a local, Google Drive, or iCloud folder in Settings, then tap Rescan.',
                       textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: muted),
                     ),
-                    const SizedBox(height: 14),
-                    FilledButton.icon(
+                    const SizedBox(height: 16),
+                    StitchPrimaryButton(
+                      label: 'Open Settings',
+                      icon: Icons.settings_outlined,
                       onPressed: () => context.push('/settings'),
-                      icon: const Icon(Icons.settings_outlined),
-                      label: const Text('Open Settings'),
                     ),
                   ],
                 ),
@@ -307,9 +381,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 16,
-                childAspectRatio: 0.68,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 14,
+                childAspectRatio: 0.62,
               ),
               itemCount: comics.length,
               itemBuilder: (context, index) {
@@ -329,19 +403,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Reading Lists',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w900),
+                'READING LISTS',
+                style: PanelPopTheme.display(isTablet ? 30 : 25),
               ),
-              TextButton.icon(
-                onPressed: _showCreateListDialog,
-                icon: const Icon(Icons.add),
-                label: const Text('New List'),
+              InkWell(
+                onTap: _showCreateListDialog,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: PanelPopTheme.coralSignOut,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.playlist_add,
+                        size: 16,
+                        color: PanelPopTheme.onCoralSignOut,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'New List',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: PanelPopTheme.onCoralSignOut,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
+          const SizedBox(height: 12),
           if (lists.isEmpty)
             const Card(
               child: ListTile(
@@ -351,15 +449,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             )
           else
-            for (final list in lists)
+            for (final list in lists) ...[
               Card(
                 child: ListTile(
-                  leading: const Icon(Icons.bookmarks_outlined),
-                  title: Text(list.name),
+                  title: Text(
+                    list.name,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push('/list/${list.id}'),
                 ),
               ),
+              const SizedBox(height: 10),
+            ],
         ],
       ),
     );

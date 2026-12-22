@@ -7,21 +7,26 @@ import 'package:skaldfold/data/db/app_database.dart';
 import 'package:skaldfold/features/settings/settings_screen.dart';
 
 void main() {
-  testWidgets('Settings dialog adds a local folder source to Drift DB',
+  testWidgets('Settings displays + Local button and adds folder to Drift DB',
       (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
+          comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
+        ],
         child: const MaterialApp(home: SettingsScreen()),
       ),
     );
+    await tester.pumpAndSettle();
 
-    final tile = find.text('Add Local Folder (.cbr / .cbz)');
-    await tester.scrollUntilVisible(tile, 200);
-    await tester.tap(tile);
+    final localBtn = find.text('+ Local');
+    await tester.scrollUntilVisible(localBtn, 200);
+    await tester.tap(localBtn);
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), '/comics/marvel');
@@ -34,17 +39,26 @@ void main() {
     expect(sources.first.name, 'marvel');
   });
 
-  testWidgets('Settings shows Sync Now feedback snackbar', (tester) async {
+  testWidgets('Settings switches Dark Mode to Light Mode via Stitch button',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
     await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(home: SettingsScreen()),
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
+          comicsStreamProvider.overrideWith((_) => Stream.value(const [])),
+        ],
+        child: const MaterialApp(home: SettingsScreen()),
       ),
     );
+    await tester.pumpAndSettle();
 
-    final syncTile = find.text('Sync Now (LAN / Drive)');
-    await tester.scrollUntilVisible(syncTile, 200);
-    await tester.tap(syncTile);
-    await tester.pump();
-    expect(find.text('Sync check triggered.'), findsOneWidget);
+    expect(find.text('Switch to Light'), findsOneWidget);
+    await tester.tap(find.text('Switch to Light'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch to Dark'), findsOneWidget);
   });
 }

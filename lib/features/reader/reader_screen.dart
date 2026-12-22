@@ -286,7 +286,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                           child: Text(
                             _isRtl ? 'RTL' : 'LTR',
                             style: const TextStyle(
-                              color: PanelPopTheme.runeAmber,
+                              color: PanelPopTheme.tangerinePop,
                               fontWeight: FontWeight.w900,
                             ),
                           ),

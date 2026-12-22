@@ -195,7 +195,7 @@ class LibraryActions {
     final scanner = FolderScanner(
       database: db,
       coversDirectory: coversDirectory,
-      metadataLookup: GoogleBooksComicMetadataLookup(),
+      metadataLookup: OpenLibraryComicMetadataLookup(),
     );
     final sources = await db.select(db.comicSources).get();
 
@@ -234,7 +234,7 @@ class LibraryActions {
     final scanner = FolderScanner(
       database: db,
       coversDirectory: coversDirectory,
-      metadataLookup: GoogleBooksComicMetadataLookup(),
+      metadataLookup: OpenLibraryComicMetadataLookup(),
     );
     final sources = await (db.select(db.comicSources)
           ..where((t) => t.kind.equalsValue(SourceKind.local)))

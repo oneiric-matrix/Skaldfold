@@ -1,13 +1,98 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' hide Column;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:skaldfold/core/auth/auth_service.dart';
+import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
 import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 import 'package:skaldfold/features/library/home_screen.dart';
+
+/// Downloads one or more Google Drive comics into the local offline cache.
+Future<void> _downloadComicsOffline(
+  BuildContext context,
+  WidgetRef ref,
+  List<Comic> comics,
+) async {
+  if (comics.isEmpty) {
+    return;
+  }
+  if (kIsWeb) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Offline file caching is currently supported in the Android app. Browser offline cache for large CBR/CBZ files is coming next.',
+        ),
+      ),
+    );
+    return;
+  }
+  final db = ref.read(appDatabaseProvider);
+  final sources = await db.select(db.comicSources).get();
+  final sourceById = {for (final s in sources) s.id: s};
+
+  final driveComics = comics
+      .where((c) => sourceById[c.sourceId]?.kind == SourceKind.googleDrive)
+      .toList();
+  if (driveComics.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('All selected comics are already stored locally.'),
+        ),
+      );
+    }
+    return;
+  }
+
+  final docs = await getApplicationDocumentsDirectory();
+  final cacheManager = LruCacheManager(
+    database: db,
+    cacheDirectory: Directory(p.join(docs.path, 'cache')),
+  );
+  final client = GoogleDriveFolderClient(
+    accessTokenProvider: () =>
+        ref.read(authControllerProvider.notifier).requireGoogleAccessToken(),
+  );
+
+  var ok = 0;
+  var failed = 0;
+  for (final comic in driveComics) {
+    try {
+      final ext = p.extension(comic.title).isNotEmpty
+          ? p.extension(comic.title)
+          : '.cbr';
+      await cacheManager.fetchOrGetCached(
+        comicId: comic.id,
+        remoteFileId: comic.relativePathOrId,
+        fileExtension: ext,
+        client: client,
+      );
+      ok++;
+    } on Object {
+      failed++;
+    }
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Downloaded $ok of ${driveComics.length} comic(s) for offline reading'
+          '${failed > 0 ? ' ($failed failed)' : ''}.',
+        ),
+      ),
+    );
+  }
+}
 
 class ComicDetailScreen extends ConsumerWidget {
   const ComicDetailScreen({super.key, required this.comicId});
@@ -82,6 +167,23 @@ class ComicDetailScreen extends ConsumerWidget {
             onPressed: comic.isMissing
                 ? null
                 : () => context.push('/reader/${comic.id}'),
+          ),
+          const SizedBox(height: 12),
+          Consumer(
+            builder: (context, ref, _) {
+              final cachedIds =
+                  ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
+              final isCached = cachedIds.contains(comic.id);
+              return StitchOutlinedButton(
+                icon: isCached ? Icons.download_done : Icons.download,
+                label: isCached
+                    ? 'Downloaded for Offline'
+                    : 'Download for Offline',
+                onPressed: comic.isMissing || isCached
+                    ? null
+                    : () => _downloadComicsOffline(context, ref, [comic]),
+              );
+            },
           ),
           const SizedBox(height: 12),
           StitchOutlinedButton(
@@ -179,6 +281,13 @@ class CurrentQueueScreen extends ConsumerWidget {
                           label: 'Continue Reading',
                           onPressed: () =>
                               context.push('/reader/${queue.first.id}'),
+                        ),
+                        const SizedBox(height: 10),
+                        StitchOutlinedButton(
+                          icon: Icons.download,
+                          label: 'Download All',
+                          onPressed: () =>
+                              _downloadComicsOffline(context, ref, queue),
                         ),
                         const SizedBox(height: 10),
                         StitchOutlinedButton(
@@ -314,6 +423,12 @@ class ReadingListScreen extends ConsumerWidget {
                         context.push('/reader/${items.first.id}');
                       }
                     },
+            ),
+            const SizedBox(height: 10),
+            StitchOutlinedButton(
+              icon: Icons.download,
+              label: 'Download All',
+              onPressed: () => _downloadComicsOffline(context, ref, items),
             ),
             const SizedBox(height: 10),
             StitchOutlinedButton(

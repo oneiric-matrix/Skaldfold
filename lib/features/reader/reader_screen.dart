@@ -1,15 +1,20 @@
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:drift/drift.dart' hide Column;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/archive/comic_archive.dart';
 import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/cloud/google_drive_client.dart';
+import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/cloud/web_comic_store_web.dart'
+    as web_store;
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/data/db/app_database.dart';
@@ -83,6 +88,80 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       final source = await (db.select(db.comicSources)
             ..where((t) => t.id.equals(comic.sourceId)))
           .getSingleOrNull();
+      if (kIsWeb) {
+        if (mounted) {
+          setState(
+            () => _statusMessage = 'Loading comic from offline cache...',
+          );
+        }
+        Uint8List? bytes = await web_store.readWebArchive(comic.id);
+        if (bytes == null || bytes.isEmpty) {
+          if (source?.kind != SourceKind.googleDrive) {
+            if (mounted) {
+              setState(
+                () => _loadError =
+                    'This comic is not cached offline in your browser yet.',
+              );
+            }
+            return;
+          }
+          if (mounted) {
+            setState(
+              () => _statusMessage = 'Downloading comic from Google Drive...',
+            );
+          }
+          final token = await ref
+              .read(authControllerProvider.notifier)
+              .requireGoogleAccessToken();
+          final uri = Uri.https(
+            'www.googleapis.com',
+            '/drive/v3/files/${comic.relativePathOrId}',
+            {'alt': 'media', 'supportsAllDrives': 'true'},
+          );
+          final response = await http.get(
+            uri,
+            headers: {'Authorization': 'Bearer $token'},
+          );
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            throw GoogleDriveApiException(response.statusCode, response.body);
+          }
+          bytes = response.bodyBytes;
+          await web_store.saveWebArchive(comic.id, bytes);
+          await db.into(db.cachedFiles).insertOnConflictUpdate(
+                CachedFilesCompanion.insert(
+                  comicId: Value(comic.id),
+                  localPath: 'idb://comic_${comic.id}',
+                  sizeBytes: bytes.length,
+                  lastOpenedAt: Value(DateTime.now().toUtc()),
+                ),
+              );
+        }
+
+        final format = detectArchiveFormat(comic.title, headerBytes: bytes);
+        if (format != ComicArchiveFormat.cbz) {
+          if (mounted) {
+            setState(
+              () => _loadError =
+                  'This comic is a RAR (.cbr) file. In-browser reading currently supports .cbz; .cbr is supported in the Android app.',
+            );
+          }
+          return;
+        }
+        final webArchive = MemoryCbzComicArchive(bytes);
+        final entries = await webArchive.sortedPageEntries();
+        final info = await webArchive.readComicInfo();
+        final pageCount = info?.pageCount ?? entries.length;
+        if (mounted) {
+          setState(() {
+            _archive = webArchive;
+            _pageEntries = entries;
+            _effectivePageCount = pageCount;
+            _statusMessage = null;
+          });
+        }
+        return;
+      }
+
       String fullPath;
       if (source == null) {
         return;

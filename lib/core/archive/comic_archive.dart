@@ -143,6 +143,46 @@ abstract class ComicArchive {
   }
 }
 
+/// In-memory `.cbz` (ZIP) implementation used on Flutter Web (PWA) where
+/// `dart:io` filesystems are unavailable.
+class MemoryCbzComicArchive extends ComicArchive {
+  MemoryCbzComicArchive(Uint8List bytes) : _bytes = bytes;
+
+  final Uint8List _bytes;
+  Archive? _archive;
+
+  Archive _ensureOpen() {
+    if (_archive != null) {
+      return _archive!;
+    }
+    try {
+      _archive = ZipDecoder().decodeBytes(_bytes);
+    } on Object catch (e) {
+      throw ComicArchiveException('Failed to decode CBZ archive: $e');
+    }
+    return _archive!;
+  }
+
+  @override
+  Future<List<String>> listEntries() async {
+    return _ensureOpen().files.where((f) => f.isFile).map((f) => f.name).toList();
+  }
+
+  @override
+  Future<Uint8List> readEntry(String entryName) async {
+    final entry = _ensureOpen().findFile(entryName);
+    if (entry == null || !entry.isFile) {
+      throw ComicArchiveException('Entry not found in CBZ: $entryName');
+    }
+    return entry.content;
+  }
+
+  @override
+  Future<void> close() async {
+    _archive = null;
+  }
+}
+
 /// `.cbz` (ZIP) implementation backed by `package:archive`.
 class CbzComicArchive extends ComicArchive {
   CbzComicArchive(this.filePath);

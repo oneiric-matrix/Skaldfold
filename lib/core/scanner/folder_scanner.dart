@@ -1,9 +1,12 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:skaldfold/core/archive/comic_archive.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/metadata/filename_parser.dart';
+import 'package:skaldfold/core/metadata/metadata_lookup.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 
 /// Supported comic archive extensions scanned from linked folders.
@@ -41,11 +44,39 @@ class FolderScanner {
     required this.database,
     this.coversDirectory,
     this.rarBackend,
-  });
+    this.metadataLookup,
+    http.Client? httpClient,
+  }) : _httpClient = httpClient;
 
   final AppDatabase database;
   final Directory? coversDirectory;
   final RarBackend? rarBackend;
+  final ComicMetadataLookup? metadataLookup;
+  final http.Client? _httpClient;
+
+  Future<String?> _downloadCoverUrl({
+    required int sourceId,
+    required String key,
+    required String? coverUrl,
+  }) async {
+    if (coversDirectory == null || coverUrl == null || coverUrl.isEmpty) {
+      return null;
+    }
+    try {
+      final client = _httpClient ?? http.Client();
+      final response = await client.get(Uri.parse(coverUrl));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+      await coversDirectory!.create(recursive: true);
+      final safeName = '${sourceId}_${key.hashCode.abs()}.img';
+      final coverFile = File(p.join(coversDirectory!.path, safeName));
+      await coverFile.writeAsBytes(response.bodyBytes);
+      return coverFile.path;
+    } on Object {
+      return null;
+    }
+  }
 
   /// Scans all files inside [source.uriOrId] for a [SourceKind.local] source.
   Future<ScanResult> scanLocalSource(
@@ -76,7 +107,9 @@ class FolderScanner {
           try {
             final info = await archive.readComicInfo();
             final pages = await archive.sortedPageEntries();
+            final parsedName = parseComicFilename(entity.path);
             final title = info?.title ?? deriveTitleFromFilename(entity.path);
+            var author = info?.author;
             final pageCount = info?.pageCount ?? pages.length;
 
             String? coverPath;
@@ -92,13 +125,23 @@ class FolderScanner {
               }
             }
 
+            if (author == null && metadataLookup != null) {
+              final enriched = await metadataLookup!.lookup(parsedName);
+              author = enriched?.author;
+              coverPath ??= await _downloadCoverUrl(
+                sourceId: source.id,
+                key: relativeKey,
+                coverUrl: enriched?.coverUrl,
+              );
+            }
+
             await database.upsertComicFromScan(
               sourceId: source.id,
               relativePathOrId: relativeKey,
               title: title,
-              author: info?.author,
+              author: author,
               series: info?.series,
-              issueNumber: info?.number,
+              issueNumber: info?.number ?? parsedName.issueNumber,
               pageCount: pageCount,
               coverPath: coverPath,
               now: timestamp,
@@ -170,10 +213,27 @@ class FolderScanner {
           continue;
         }
         seenIds.add(entry.id);
+        final parsedName = parseComicFilename(entry.name);
+        String? author;
+        String? coverPath;
+
+        if (metadataLookup != null) {
+          final enriched = await metadataLookup!.lookup(parsedName);
+          author = enriched?.author;
+          coverPath = await _downloadCoverUrl(
+            sourceId: source.id,
+            key: entry.id,
+            coverUrl: enriched?.coverUrl,
+          );
+        }
+
         await database.upsertComicFromScan(
           sourceId: source.id,
           relativePathOrId: entry.id,
           title: deriveTitleFromFilename(entry.name),
+          author: author,
+          issueNumber: parsedName.issueNumber,
+          coverPath: coverPath,
           now: timestamp,
         );
         addedOrUpdated++;

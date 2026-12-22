@@ -109,6 +109,27 @@ class GoogleDriveFolderClient implements CloudFolderClient {
     await destination.writeAsBytes(response.bodyBytes);
     return destination;
   }
+
+  /// Downloads only a byte range (`bytes=start-end`) from Google Drive, e.g.
+  /// the first chunk of a `.cbr` or Central Directory of a `.cbz`.
+  Future<List<int>> downloadRange(
+    String fileId, {
+    required int startByte,
+    required int endByte,
+  }) async {
+    final uri = Uri.https(
+      'www.googleapis.com',
+      '/drive/v3/files/$fileId',
+      {'alt': 'media', 'supportsAllDrives': 'true'},
+    );
+    final headers = await _authHeaders();
+    headers['Range'] = 'bytes=$startByte-$endByte';
+    final response = await _client.get(uri, headers: headers);
+    if (response.statusCode != 200 && response.statusCode != 206) {
+      throw GoogleDriveApiException(response.statusCode, response.body);
+    }
+    return response.bodyBytes;
+  }
 }
 
 /// Zero-cost async sync transport storing `skaldfold-sync.json` inside the

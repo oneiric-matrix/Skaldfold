@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 import 'package:skaldfold/core/archive/comic_archive.dart';
+import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 
 /// Supported comic archive extensions scanned from linked folders.
@@ -117,6 +118,75 @@ class FolderScanner {
       seenKeys: seenKeys,
       now: timestamp,
     );
+
+    await (database.update(database.comicSources)
+          ..where((t) => t.id.equals(source.id)))
+        .write(
+      ComicSourcesCompanion(lastScannedAt: Value(timestamp)),
+    );
+
+    return ScanResult(
+      addedOrUpdatedCount: addedOrUpdated,
+      markedMissingCount: markedMissing,
+      errors: errors,
+    );
+  }
+
+  /// Recursively scans a Google Drive folder using [client], indexing all
+  /// `.cbr` and `.cbz` entries without downloading full archives upfront.
+  Future<ScanResult> scanGoogleDriveSource(
+    ComicSource source,
+    CloudFolderClient client, {
+    DateTime? now,
+  }) async {
+    final timestamp = now ?? DateTime.now().toUtc();
+    final seenIds = <String>{};
+    final errors = <String>[];
+    var addedOrUpdated = 0;
+
+    final queue = <String>[source.uriOrId];
+    final visitedFolders = <String>{};
+
+    while (queue.isNotEmpty) {
+      final folderId = queue.removeAt(0);
+      if (!visitedFolders.add(folderId)) {
+        continue;
+      }
+
+      List<CloudEntry> children;
+      try {
+        children = await client.listChildren(folderId);
+      } on Object catch (e) {
+        errors.add('Drive folder $folderId: $e');
+        continue;
+      }
+
+      for (final entry in children) {
+        if (entry.isFolder) {
+          queue.add(entry.id);
+          continue;
+        }
+        if (!isSupportedComicFile(entry.name)) {
+          continue;
+        }
+        seenIds.add(entry.id);
+        await database.upsertComicFromScan(
+          sourceId: source.id,
+          relativePathOrId: entry.id,
+          title: deriveTitleFromFilename(entry.name),
+          now: timestamp,
+        );
+        addedOrUpdated++;
+      }
+    }
+
+    final markedMissing = errors.isNotEmpty && seenIds.isEmpty
+        ? 0
+        : await database.markMissingComicsForSource(
+            sourceId: source.id,
+            seenKeys: seenIds,
+            now: timestamp,
+          );
 
     await (database.update(database.comicSources)
           ..where((t) => t.id.equals(source.id)))

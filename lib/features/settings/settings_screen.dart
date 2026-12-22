@@ -396,18 +396,37 @@ class SettingsScreen extends ConsumerWidget {
       return;
     }
     final db = ref.read(appDatabaseProvider);
-    await db.into(db.comicSources).insert(
+    final sourceId = await db.into(db.comicSources).insert(
           ComicSourcesCompanion.insert(
             name: selected.name,
             kind: SourceKind.googleDrive,
             uriOrId: selected.id,
           ),
         );
+    final driveClient = GoogleDriveFolderClient(
+      accessTokenProvider: () => ref
+          .read(authControllerProvider.notifier)
+          .requireGoogleAccessToken(),
+    );
+    final res = await ref.read(libraryActionsProvider).rescanAllSources(
+          googleDriveClient: driveClient,
+        );
     if (context.mounted) {
+      final detail = res.errors.isNotEmpty
+          ? '\n${res.errors.take(2).join('\n')}'
+          : '';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Added Google Drive folder: ${selected.name}')),
+        SnackBar(
+          duration: Duration(seconds: res.errors.isNotEmpty ? 6 : 3),
+          content: Text(
+            'Added Google Drive folder: ${selected.name} '
+            '(${res.addedOrUpdatedCount} comics found'
+            '${res.errors.isNotEmpty ? ', ${res.errors.length} errors' : ''})$detail',
+          ),
+        ),
       );
     }
+    assert(sourceId > 0);
   }
 
   Future<void> _pickIcloudFolder(BuildContext context, WidgetRef ref) async {

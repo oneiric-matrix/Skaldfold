@@ -4,8 +4,24 @@ import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/data/db/app_database.dart';
+
+class _FakeDriveClient implements CloudFolderClient {
+  _FakeDriveClient(this.tree);
+
+  final Map<String, List<CloudEntry>> tree;
+
+  @override
+  Future<List<CloudEntry>> listChildren(String folderId) async {
+    return tree[folderId] ?? const [];
+  }
+
+  @override
+  Future<File> downloadFile(String fileId, File destination) =>
+      throw UnimplementedError();
+}
 
 void main() {
   late Directory tempDir;
@@ -119,5 +135,41 @@ void main() {
     final result = await scanner.scanLocalSource(source);
     expect(result.addedOrUpdatedCount, 0);
     expect(result.errors.length, 1);
+  });
+
+  test('scanGoogleDriveSource recursively indexes .cbr and .cbz files',
+      () async {
+    final driveSourceId = await db.into(db.comicSources).insert(
+          ComicSourcesCompanion.insert(
+            name: 'Drive Comics',
+            kind: SourceKind.googleDrive,
+            uriOrId: '11AqyYEdPcPVBsCR9c3EOGJPqycRpQC6T',
+          ),
+        );
+    final driveSource = await (db.select(db.comicSources)
+          ..where((t) => t.id.equals(driveSourceId)))
+        .getSingle();
+
+    final fakeDrive = _FakeDriveClient({
+      '11AqyYEdPcPVBsCR9c3EOGJPqycRpQC6T': [
+        const CloudEntry(id: 'sub1', name: 'Series A', isFolder: true),
+        const CloudEntry(id: 'f1', name: 'batman_01.cbz', isFolder: false),
+        const CloudEntry(id: 'ignored', name: 'notes.txt', isFolder: false),
+      ],
+      'sub1': [
+        const CloudEntry(id: 'f2', name: 'saga_02.cbr', isFolder: false),
+      ],
+    });
+
+    final scanner = FolderScanner(database: db);
+    final result = await scanner.scanGoogleDriveSource(driveSource, fakeDrive);
+    expect(result.addedOrUpdatedCount, 2);
+    expect(result.markedMissingCount, 0);
+    expect(result.errors, isEmpty);
+
+    final indexed = await (db.select(db.comics)
+          ..where((t) => t.sourceId.equals(driveSourceId)))
+        .get();
+    expect(indexed.map((c) => c.title).toSet(), {'batman 01', 'saga 02'});
   });
 }

@@ -98,4 +98,40 @@ void main() {
       );
     });
   });
+
+  group('OpenLibraryComicMetadataLookup', () {
+    test('matches Secret Wars (2016) to Jonathan Hickman with cover_i URL',
+        () async {
+      final mock = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'docs': [
+              {
+                'title': 'Star Wars: Darth Vader Vol. 2: Shadows and Secrets',
+                'author_name': ['Kieron Gillen'],
+                'publish_year': [2016],
+                'cover_i': 8460085,
+              },
+              {
+                'title': 'Secret Wars',
+                'author_name': ['Jonathan Hickman'],
+                'publish_year': [2016],
+                'cover_i': 8460133,
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final result = await OpenLibraryComicMetadataLookup(httpClient: mock)
+          .lookup(const ParsedComicFilename(title: 'Secret Wars', year: 2016));
+      expect(result?.author, 'Jonathan Hickman');
+      expect(result?.publishedYear, 2016);
+      expect(
+        result?.coverUrl,
+        'https://covers.openlibrary.org/b/id/8460133-L.jpg',
+      );
+    });
+  });
 }

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -96,6 +98,59 @@ class AuthController extends StateNotifier<AuthSession?> {
 
   final bool enableGoogleSignIn;
   bool _googleInitialized = false;
+  StreamSubscription<GoogleSignInAuthenticationEvent>? _authEventsSub;
+
+  /// Initializes `GoogleSignIn` for the current platform and subscribes to
+  /// `authenticationEvents` (required on Web where `renderButton()` is used).
+  Future<void> ensureGoogleInitialized() async {
+    if (!enableGoogleSignIn || _googleInitialized) {
+      return;
+    }
+    await GoogleSignIn.instance.initialize(
+      clientId: kIsWeb ? kGoogleServerClientId : null,
+      serverClientId: kIsWeb ? null : kGoogleServerClientId,
+    );
+    _googleInitialized = true;
+    _authEventsSub ??= GoogleSignIn.instance.authenticationEvents.listen(
+      (event) {
+        if (event is GoogleSignInAuthenticationEventSignIn) {
+          unawaited(_completeGoogleSignIn(event.user));
+        }
+      },
+      onError: (Object _) {
+        // Ignore background stream errors; interactive callers handle errors.
+      },
+    );
+  }
+
+  Future<void> _completeGoogleSignIn(GoogleSignInAccount account) async {
+    String? accessToken;
+    try {
+      final auth = await account.authorizationClient.authorizeScopes(
+        kGoogleDriveScopes,
+      );
+      accessToken = auth.accessToken;
+    } on Object {
+      // Account authenticated even if Drive scope prompt was deferred/cancelled.
+      accessToken = null;
+    }
+    final session = AuthSession(
+      username: account.displayName?.trim().isNotEmpty == true
+          ? account.displayName!.trim()
+          : account.email,
+      email: account.email,
+      provider: AuthProviderKind.google,
+      googleAccessToken: accessToken,
+    );
+    await _persistSession(session);
+    state = session;
+  }
+
+  @override
+  void dispose() {
+    unawaited(_authEventsSub?.cancel());
+    super.dispose();
+  }
 
   /// Loads any previously persisted session from [SharedPreferences].
   Future<void> restoreSession() async {
@@ -211,37 +266,18 @@ class AuthController extends StateNotifier<AuthSession?> {
     if (!enableGoogleSignIn) {
       throw const AuthException('Google Sign-In is disabled in this environment.');
     }
+    if (kIsWeb) {
+      await ensureGoogleInitialized();
+      throw const AuthException(
+        'On Web/iPad PWA, tap the Google button below to sign in.',
+      );
+    }
     try {
-      if (!_googleInitialized) {
-        await GoogleSignIn.instance.initialize(
-          serverClientId: kGoogleServerClientId,
-        );
-        _googleInitialized = true;
-      }
+      await ensureGoogleInitialized();
       final account = await GoogleSignIn.instance.authenticate(
         scopeHint: kGoogleDriveScopes,
       );
-      String? accessToken;
-      try {
-        final auth = await account.authorizationClient.authorizeScopes(
-          kGoogleDriveScopes,
-        );
-        accessToken = auth.accessToken;
-      } on Object {
-        // Account authenticated even if Drive scope prompt was deferred/cancelled.
-        accessToken = null;
-      }
-
-      final session = AuthSession(
-        username: account.displayName?.trim().isNotEmpty == true
-            ? account.displayName!.trim()
-            : account.email,
-        email: account.email,
-        provider: AuthProviderKind.google,
-        googleAccessToken: accessToken,
-      );
-      await _persistSession(session);
-      state = session;
+      await _completeGoogleSignIn(account);
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) {
         throw const AuthException('Google Sign-In was cancelled.');

@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:skaldfold/core/auth/auth_service.dart';
+import 'package:skaldfold/core/auth/google_web_button_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/auth/google_web_button_web.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/skaldfold_logo.dart';
 import 'package:skaldfold/core/widgets/stitch_ui.dart';
@@ -18,6 +21,16 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _passwordController = TextEditingController();
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(authControllerProvider.notifier).ensureGoogleInitialized();
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -166,17 +179,23 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        StitchOutlinedButton(
-                          icon: Icons.mail_outline,
-                          label: 'Login with Gmail',
-                          onPressed: _busy
-                              ? null
-                              : () => _runAuth(
-                                    () => ref
-                                        .read(authControllerProvider.notifier)
-                                        .signInWithGoogle(),
-                                  ),
-                        ),
+                        if (kIsWeb)
+                          Center(
+                            child: buildGoogleWebSignInButton() ??
+                                const SizedBox.shrink(),
+                          )
+                        else
+                          StitchOutlinedButton(
+                            icon: Icons.mail_outline,
+                            label: 'Login with Gmail',
+                            onPressed: _busy
+                                ? null
+                                : () => _runAuth(
+                                      () => ref
+                                          .read(authControllerProvider.notifier)
+                                          .signInWithGoogle(),
+                                    ),
+                          ),
                         const SizedBox(height: 10),
                         StitchOutlinedButton(
                           icon: Icons.phone_iphone,
@@ -235,6 +254,16 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
   final _passwordController = TextEditingController();
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(authControllerProvider.notifier).ensureGoogleInitialized();
+      });
+    }
+  }
 
   @override
   void dispose() {

@@ -57,6 +57,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   ComicArchive? _archive;
   List<String> _pageEntries = const [];
   final Map<int, Uint8List> _pageCache = {};
+  Future<void> _extractQueue = Future<void>.value();
   late int _effectivePageCount;
   String? _loadError;
   String? _statusMessage;
@@ -141,18 +142,39 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         }
 
         final format = detectArchiveFormat(comic.title, headerBytes: bytes);
-        final ComicArchive webArchive = format == ComicArchiveFormat.cbz
+        final webArchive = format == ComicArchiveFormat.cbz
             ? MemoryCbzComicArchive(bytes)
             : web_cbr.createWebCbrArchive(bytes);
         final entries = await webArchive.sortedPageEntries();
         final info = await webArchive.readComicInfo();
         final pageCount = info?.pageCount ?? entries.length;
+        final effectiveCount = entries.isNotEmpty ? entries.length : pageCount;
+        final resumePage = comic.currentPage.clamp(
+          0,
+          effectiveCount > 0 ? effectiveCount - 1 : 0,
+        );
         if (mounted) {
           setState(() {
             _archive = webArchive;
             _pageEntries = entries;
-            _effectivePageCount = pageCount;
+            _effectivePageCount = effectiveCount;
+            _currentPage = resumePage;
             _statusMessage = null;
+          });
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !_pageController.hasClients) {
+              return;
+            }
+            final size = MediaQuery.sizeOf(context);
+            final dual = shouldUseDualPage(
+              width: size.width,
+              height: size.height,
+              userEnabled: _dualPageEnabled,
+            );
+            final spreads =
+                buildReaderSpreads(_effectivePageCount, dualPage: dual);
+            final targetSpread = spreadIndexForPage(_currentPage, spreads);
+            _pageController.jumpToPage(targetSpread);
           });
         }
         return;
@@ -245,6 +267,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           _effectivePageCount > 0 ? _effectivePageCount - 1 : 0,
         );
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_pageController.hasClients) {
+          return;
+        }
+        final size = MediaQuery.sizeOf(context);
+        final dual = shouldUseDualPage(
+          width: size.width,
+          height: size.height,
+          userEnabled: _dualPageEnabled,
+        );
+        final spreads =
+            buildReaderSpreads(_effectivePageCount, dualPage: dual);
+        final targetSpread = spreadIndexForPage(_currentPage, spreads);
+        _pageController.jumpToPage(targetSpread);
+      });
     } on Object catch (e) {
       if (mounted) {
         setState(() {
@@ -263,8 +300,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     if (archive == null || pageIndex < 0 || pageIndex >= _pageEntries.length) {
       return null;
     }
-    final bytes = await archive.readEntry(_pageEntries[pageIndex]);
-    _pageCache[pageIndex] = bytes;
+    // Serialize archive extraction so dual-page landscape mode never collides
+    // on a single WASM/RAR extractor instance.
+    final previous = _extractQueue;
+    Uint8List? bytes;
+    final current = previous.then((_) async {
+      if (_pageCache.containsKey(pageIndex)) {
+        bytes = _pageCache[pageIndex];
+        return;
+      }
+      final extracted = await archive.readEntry(_pageEntries[pageIndex]);
+      _pageCache[pageIndex] = extracted;
+      bytes = extracted;
+    });
+    _extractQueue = current.catchError((Object _) {});
+    await current;
     return bytes;
   }
 

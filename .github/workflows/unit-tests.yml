@@ -65,6 +65,15 @@ jobs:
             cargo test
           fi
 
+          # 5. Flutter / Dart projects
+          if [ -f "pubspec.yaml" ]; then
+            echo "💙 Detected Flutter project (pubspec.yaml)..."
+            TEST_FOUND=true
+            flutter pub get
+            flutter analyze
+            flutter test --coverage
+          fi
+
           # Enforce that tests exist and were executed
           if [ "$TEST_FOUND" = false ]; then
             echo "ℹ️ No language test runner detected or project is in bootstrap phase."

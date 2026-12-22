@@ -38,29 +38,60 @@ class GoogleDriveFolderClient implements CloudFolderClient {
   @override
   Future<List<CloudEntry>> listChildren(String folderId) async {
     final escapedId = folderId.replaceAll("'", r"\'");
-    final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
-      'q': "'$escapedId' in parents and trashed = false",
-      'fields': 'files(id,name,mimeType,size)',
-      'orderBy': 'folder,name',
-    });
-    final response = await _client.get(uri, headers: await _authHeaders());
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw GoogleDriveApiException(response.statusCode, response.body);
-    }
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    final files = (decoded['files'] as List<dynamic>? ?? const []);
-    return files.map((raw) {
-      final map = raw as Map<String, dynamic>;
-      final mime = map['mimeType'] as String?;
-      final sizeRaw = map['size'];
-      return CloudEntry(
-        id: map['id'] as String,
-        name: map['name'] as String,
-        isFolder: mime == kGoogleDriveFolderMimeType,
-        sizeBytes: sizeRaw == null ? 0 : (int.tryParse('$sizeRaw') ?? 0),
-        mimeType: mime,
-      );
-    }).toList();
+    final results = <CloudEntry>[];
+    String? pageToken;
+
+    do {
+      final params = <String, String>{
+        'q': "'$escapedId' in parents and trashed = false",
+        'fields':
+            'nextPageToken,files(id,name,mimeType,size,shortcutDetails(targetId,targetMimeType))',
+        'pageSize': '1000',
+        'supportsAllDrives': 'true',
+        'includeItemsFromAllDrives': 'true',
+        'orderBy': 'folder,name',
+      };
+      if (pageToken != null && pageToken.isNotEmpty) {
+        params['pageToken'] = pageToken;
+      }
+
+      final uri = Uri.https('www.googleapis.com', '/drive/v3/files', params);
+      final response = await _client.get(uri, headers: await _authHeaders());
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw GoogleDriveApiException(response.statusCode, response.body);
+      }
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final files = (decoded['files'] as List<dynamic>? ?? const []);
+      for (final raw in files) {
+        final map = raw as Map<String, dynamic>;
+        var id = map['id'] as String;
+        var mime = map['mimeType'] as String?;
+        if (mime == 'application/vnd.google-apps.shortcut') {
+          final shortcut = map['shortcutDetails'] as Map<String, dynamic>?;
+          if (shortcut != null) {
+            final targetId = shortcut['targetId'] as String?;
+            final targetMime = shortcut['targetMimeType'] as String?;
+            if (targetId != null && targetId.isNotEmpty) {
+              id = targetId;
+              mime = targetMime ?? mime;
+            }
+          }
+        }
+        final sizeRaw = map['size'];
+        results.add(
+          CloudEntry(
+            id: id,
+            name: map['name'] as String,
+            isFolder: mime == kGoogleDriveFolderMimeType,
+            sizeBytes: sizeRaw == null ? 0 : (int.tryParse('$sizeRaw') ?? 0),
+            mimeType: mime,
+          ),
+        );
+      }
+      pageToken = decoded['nextPageToken'] as String?;
+    } while (pageToken != null && pageToken.isNotEmpty);
+
+    return results;
   }
 
   @override
@@ -68,7 +99,7 @@ class GoogleDriveFolderClient implements CloudFolderClient {
     final uri = Uri.https(
       'www.googleapis.com',
       '/drive/v3/files/$fileId',
-      {'alt': 'media'},
+      {'alt': 'media', 'supportsAllDrives': 'true'},
     );
     final response = await _client.get(uri, headers: await _authHeaders());
     if (response.statusCode < 200 || response.statusCode >= 300) {

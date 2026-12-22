@@ -1,14 +1,20 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/archive/comic_archive.dart';
+import 'package:skaldfold/core/auth/auth_service.dart';
+import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 import 'package:skaldfold/features/reader/reader_layout.dart';
+import 'package:skaldfold/features/settings/settings_screen.dart';
 
 /// Full comic reader supporting LTR/RTL paging, optional iPad landscape
 /// dual-page spreads, pinch-to-zoom (locking swipe while zoomed),
@@ -45,6 +51,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   final Map<int, Uint8List> _pageCache = {};
   late int _effectivePageCount;
   String? _loadError;
+  String? _statusMessage;
 
   @override
   void initState() {
@@ -76,18 +83,79 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       final source = await (db.select(db.comicSources)
             ..where((t) => t.id.equals(comic.sourceId)))
           .getSingleOrNull();
-      if (source == null || source.kind != SourceKind.local) {
-        if (mounted) {
-          setState(() {
-            _effectivePageCount = comic.pageCount;
-            _currentPage = comic.currentPage;
-          });
-        }
+      String fullPath;
+      if (source == null) {
         return;
+      } else if (source.kind == SourceKind.local) {
+        fullPath = p.join(source.uriOrId, comic.relativePathOrId);
+      } else if (source.kind == SourceKind.googleDrive) {
+        if (mounted) {
+          setState(
+            () => _statusMessage = 'Downloading comic from Google Drive...',
+          );
+        }
+        final docs = await getApplicationDocumentsDirectory();
+        final cacheDir = Directory(p.join(docs.path, 'cache'));
+        final limitMb = ref.read(lruCacheLimitMbProvider);
+        final client = GoogleDriveFolderClient(
+          accessTokenProvider: () => ref
+              .read(authControllerProvider.notifier)
+              .requireGoogleAccessToken(),
+        );
+        final cacheManager = LruCacheManager(
+          database: db,
+          cacheDirectory: cacheDir,
+        );
+        final downloaded = await cacheManager.fetchOrGetCached(
+          comicId: comic.id,
+          remoteFileId: comic.relativePathOrId,
+          fileExtension: '.cbz',
+          client: client,
+          limitBytes: limitMb * 1024 * 1024,
+        );
+        fullPath = downloaded.path;
+      } else {
+        fullPath = p.join(source.uriOrId, comic.relativePathOrId);
       }
-      final fullPath = p.join(source.uriOrId, comic.relativePathOrId);
+
+      if (mounted) {
+        setState(() => _statusMessage = 'Opening comic archive...');
+      }
       final archive = await openComicArchive(fullPath);
       final entries = await archive.sortedPageEntries();
+      final info = await archive.readComicInfo();
+      final pageCount = info?.pageCount ?? entries.length;
+
+      String? coverPath = comic.coverPath;
+      if (coverPath == null || coverPath.isEmpty) {
+        final coverBytes = await archive.readCoverBytes(comicInfo: info);
+        if (coverBytes != null) {
+          try {
+            final docs = await getApplicationDocumentsDirectory();
+            final coversDir = Directory(p.join(docs.path, 'covers'));
+            await coversDir.create(recursive: true);
+            final coverFile = File(
+              p.join(coversDir.path, '${source.id}_${comic.id}.img'),
+            );
+            await coverFile.writeAsBytes(coverBytes);
+            coverPath = coverFile.path;
+          } on Object {
+            // Keep reading even if cover caching fails.
+          }
+        }
+      }
+
+      await db.upsertComicFromScan(
+        sourceId: source.id,
+        relativePathOrId: comic.relativePathOrId,
+        title: info?.title ?? comic.title,
+        author: info?.author ?? comic.author,
+        series: info?.series ?? comic.series,
+        issueNumber: info?.number ?? comic.issueNumber,
+        pageCount: pageCount,
+        coverPath: coverPath,
+      );
+
       if (!mounted) {
         await archive.close();
         return;
@@ -95,8 +163,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       setState(() {
         _archive = archive;
         _pageEntries = entries;
-        _effectivePageCount =
-            entries.isNotEmpty ? entries.length : comic.pageCount;
+        _effectivePageCount = entries.isNotEmpty ? entries.length : pageCount;
+        _statusMessage = null;
         _currentPage = comic.currentPage.clamp(
           0,
           _effectivePageCount > 0 ? _effectivePageCount - 1 : 0,
@@ -104,7 +172,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       });
     } on Object catch (e) {
       if (mounted) {
-        setState(() => _loadError = '$e');
+        setState(() {
+          _statusMessage = null;
+          _loadError = '$e';
+        });
       }
     }
   }
@@ -174,7 +245,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (_loadError != null)
+            if (_statusMessage != null)
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CircularProgressIndicator(
+                      color: PanelPopTheme.tangerinePop,
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      _statusMessage!,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                  ],
+                ),
+              )
+            else if (_loadError != null)
               Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),

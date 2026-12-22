@@ -1,72 +1,201 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
 import 'package:skaldfold/core/widgets/skaldfold_logo.dart';
+import 'package:skaldfold/data/db/app_database.dart';
 
-/// Lightweight UI model for displaying a comic entry on library surfaces.
-class ComicSummary {
-  const ComicSummary({
-    required this.id,
-    required this.title,
-    required this.author,
-    required this.pageCount,
-    this.currentPage = 0,
-    this.isMissing = false,
-  });
-
-  final String id;
-  final String title;
-  final String author;
-  final int pageCount;
-  final int currentPage;
-  final bool isMissing;
-
-  double get progress =>
-      pageCount <= 0 ? 0.0 : (currentPage / pageCount).clamp(0.0, 1.0);
+/// Computes reading progress fraction (0.0–1.0) for a [Comic].
+double comicProgress(Comic comic) {
+  if (comic.pageCount <= 0) {
+    return 0.0;
+  }
+  return (comic.currentPage / comic.pageCount).clamp(0.0, 1.0);
 }
 
-final sampleLibraryProvider = Provider<List<ComicSummary>>(
-  (ref) => const [
-    ComicSummary(
-      id: '1',
-      title: 'Rune Keepers #1',
-      author: 'Eirik Skald',
-      pageCount: 28,
-      currentPage: 14,
-    ),
-    ComicSummary(
-      id: '2',
-      title: 'Hollow Creek',
-      author: 'Unknown',
-      pageCount: 32,
-      currentPage: 8,
-      isMissing: true,
-    ),
-    ComicSummary(
-      id: '3',
-      title: 'Iron Saga #4',
-      author: 'Freya Lind',
-      pageCount: 24,
-      currentPage: 0,
-    ),
-  ],
-);
+/// Builds a cover widget from a local cached thumbnail path if it exists.
+Widget? buildCoverWidget(Comic comic) {
+  final coverPath = comic.coverPath;
+  if (coverPath == null || coverPath.isEmpty) {
+    return null;
+  }
+  final file = File(coverPath);
+  if (!file.existsSync()) {
+    return null;
+  }
+  return Image.file(file, fit: BoxFit.cover);
+}
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key, this.onRescan});
 
   final VoidCallback? onRescan;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final comics = ref.watch(sampleLibraryProvider);
-    final reading =
-        comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  bool _rescanning = false;
+
+  Future<void> _handleRescan() async {
+    if (widget.onRescan != null) {
+      widget.onRescan!();
+      return;
+    }
+    setState(() => _rescanning = true);
+    try {
+      Directory? coversDir;
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        coversDir = Directory(p.join(docs.path, 'covers'));
+      } on Object {
+        coversDir = null;
+      }
+      final result = await ref
+          .read(libraryActionsProvider)
+          .rescanAllLocalSources(coversDirectory: coversDir);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Scan complete: ${result.addedOrUpdatedCount} found, '
+              '${result.markedMissingCount} missing'
+              '${result.errors.isNotEmpty ? ' (${result.errors.length} errors)' : ''}.',
+            ),
+          ),
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Rescan failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _rescanning = false);
+      }
+    }
+  }
+
+  Future<void> _showCreateListDialog() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _NameInputDialog(
+        title: 'New Reading List',
+        label: 'List name',
+        actionLabel: 'Create',
+      ),
+    );
+    if (name == null || name.isEmpty || !mounted) {
+      return;
+    }
+    await ref.read(libraryActionsProvider).createReadingList(name);
+  }
+
+  void _showQuickAddSheet(Comic comic) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.queue_play_next),
+              title: Text('Add "${comic.title}" to Current Queue'),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                await ref
+                    .read(libraryActionsProvider)
+                    .addToCurrentQueue(comic.id);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Added "${comic.title}" to queue')),
+                  );
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.playlist_add),
+              title: const Text('Add to Reading List'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _showSelectListDialog(comic);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSelectListDialog(Comic comic) async {
+    final lists = ref.read(readingListsStreamProvider).valueOrNull ?? const [];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Add to Reading List'),
+        content: lists.isEmpty
+            ? const Text('No reading lists yet. Create one first.')
+            : SizedBox(
+                width: 300,
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final list in lists)
+                      ListTile(
+                        title: Text(list.name),
+                        onTap: () async {
+                          await ref
+                              .read(libraryActionsProvider)
+                              .addComicToReadingList(
+                                listId: list.id,
+                                comicId: comic.id,
+                              );
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext);
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              await _showCreateListDialog();
+            },
+            child: const Text('New List'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final comicsAsync = ref.watch(comicsStreamProvider);
+    final listsAsync = ref.watch(readingListsStreamProvider);
     final isTablet =
         MediaQuery.sizeOf(context).width >= PanelPopTheme.tabletBreakpoint;
     final columns = isTablet ? 4 : 2;
+
+    final comics = comicsAsync.valueOrNull ?? const <Comic>[];
+    final lists = listsAsync.valueOrNull ?? const <ReadingList>[];
+    final reading =
+        comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -109,10 +238,11 @@ class HomeScreen extends ConsumerWidget {
                     width: isTablet ? 160 : 130,
                     child: ComicCard(
                       title: comic.title,
-                      progress: comic.progress,
+                      progress: comicProgress(comic),
                       isMissing: comic.isMissing,
+                      coverWidget: buildCoverWidget(comic),
                       onTap: () => context.push('/comic/${comic.id}'),
-                      onLongPress: () => _showQuickAddSheet(context, comic),
+                      onLongPress: () => _showQuickAddSheet(comic),
                     ),
                   );
                 },
@@ -131,41 +261,69 @@ class HomeScreen extends ConsumerWidget {
                     ?.copyWith(fontWeight: FontWeight.w900),
               ),
               OutlinedButton.icon(
-                onPressed: onRescan ??
-                    () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Rescanning linked folders...'),
-                        ),
-                      );
-                    },
-                icon: const Icon(Icons.refresh, size: 18),
+                onPressed: _rescanning ? null : _handleRescan,
+                icon: _rescanning
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
                 label: const Text('Rescan'),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 16,
-              childAspectRatio: 0.68,
+          if (comics.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    const Icon(Icons.folder_open, size: 40),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'No comics yet',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Add a local, Google Drive, or iCloud folder in Settings, then tap Rescan.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      onPressed: () => context.push('/settings'),
+                      icon: const Icon(Icons.settings_outlined),
+                      label: const Text('Open Settings'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 16,
+                childAspectRatio: 0.68,
+              ),
+              itemCount: comics.length,
+              itemBuilder: (context, index) {
+                final comic = comics[index];
+                return ComicCard(
+                  title: comic.title,
+                  progress: comicProgress(comic),
+                  isMissing: comic.isMissing,
+                  coverWidget: buildCoverWidget(comic),
+                  onTap: () => context.push('/comic/${comic.id}'),
+                  onLongPress: () => _showQuickAddSheet(comic),
+                );
+              },
             ),
-            itemCount: comics.length,
-            itemBuilder: (context, index) {
-              final comic = comics[index];
-              return ComicCard(
-                title: comic.title,
-                progress: comic.progress,
-                isMissing: comic.isMissing,
-                onTap: () => context.push('/comic/${comic.id}'),
-                onLongPress: () => _showQuickAddSheet(context, comic),
-              );
-            },
-          ),
           const SizedBox(height: 24),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -178,46 +336,78 @@ class HomeScreen extends ConsumerWidget {
                     ?.copyWith(fontWeight: FontWeight.w900),
               ),
               TextButton.icon(
-                onPressed: () => context.push('/list/new'),
+                onPressed: _showCreateListDialog,
                 icon: const Icon(Icons.add),
                 label: const Text('New List'),
               ),
             ],
           ),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.bookmarks_outlined),
-              title: const Text('Weekend Picks'),
-              subtitle: const Text('2 comics'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/list/weekend-picks'),
-            ),
-          ),
+          if (lists.isEmpty)
+            const Card(
+              child: ListTile(
+                leading: Icon(Icons.bookmarks_outlined),
+                title: Text('No reading lists yet'),
+                subtitle: Text('Tap New List to organize your comics.'),
+              ),
+            )
+          else
+            for (final list in lists)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.bookmarks_outlined),
+                  title: Text(list.name),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/list/${list.id}'),
+                ),
+              ),
         ],
       ),
     );
   }
+}
 
-  void _showQuickAddSheet(BuildContext context, ComicSummary comic) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.queue_play_next),
-              title: Text('Add "${comic.title}" to Current Queue'),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
-              leading: const Icon(Icons.playlist_add),
-              title: const Text('Add to Reading List'),
-              onTap: () => Navigator.pop(context),
-            ),
-          ],
-        ),
+class _NameInputDialog extends StatefulWidget {
+  const _NameInputDialog({
+    required this.title,
+    required this.label,
+    required this.actionLabel,
+  });
+
+  final String title;
+  final String label;
+  final String actionLabel;
+
+  @override
+  State<_NameInputDialog> createState() => _NameInputDialogState();
+}
+
+class _NameInputDialogState extends State<_NameInputDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        decoration: InputDecoration(labelText: widget.label),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: Text(widget.actionLabel),
+        ),
+      ],
     );
   }
 }

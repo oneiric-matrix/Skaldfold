@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/features/auth/auth_screens.dart';
 import 'package:skaldfold/features/library/detail_queue_list_screens.dart';
@@ -9,8 +10,22 @@ import 'package:skaldfold/features/reader/reader_screen.dart';
 import 'package:skaldfold/features/settings/settings_screen.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final session = ref.watch(authControllerProvider);
+
   return GoRouter(
-    initialLocation: '/home',
+    initialLocation: session == null ? '/signin' : '/home',
+    redirect: (context, state) {
+      final isSignedIn = session != null;
+      final isAuthRoute =
+          state.matchedLocation == '/signin' || state.matchedLocation == '/signup';
+      if (!isSignedIn && !isAuthRoute) {
+        return '/signin';
+      }
+      if (isSignedIn && isAuthRoute) {
+        return '/home';
+      }
+      return null;
+    },
     routes: [
       GoRoute(
         path: '/signin',
@@ -27,7 +42,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/comic/:id',
         builder: (_, state) => ComicDetailScreen(
-          comicId: state.pathParameters['id'] ?? '1',
+          comicId: state.pathParameters['id'] ?? '0',
         ),
       ),
       GoRoute(
@@ -43,7 +58,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/reader/:id',
         builder: (_, state) => ReaderScreen(
-          comicId: state.pathParameters['id'] ?? '1',
+          comicId: state.pathParameters['id'] ?? '0',
         ),
       ),
       GoRoute(

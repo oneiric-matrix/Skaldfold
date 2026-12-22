@@ -1,16 +1,23 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:skaldfold/core/archive/comic_archive.dart';
+import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
+import 'package:skaldfold/data/db/app_database.dart';
 import 'package:skaldfold/features/reader/reader_layout.dart';
 
 /// Full comic reader supporting LTR/RTL paging, optional iPad landscape
-/// dual-page spreads, pinch-to-zoom (locking swipe while zoomed), and
-/// single-tap overlay toggle for the back button.
-class ReaderScreen extends StatefulWidget {
+/// dual-page spreads, pinch-to-zoom (locking swipe while zoomed),
+/// single-tap overlay toggle, and real `.cbz`/`.cbr` archive page loading.
+class ReaderScreen extends ConsumerStatefulWidget {
   const ReaderScreen({
     super.key,
     required this.comicId,
-    this.pageCount = 12,
+    this.pageCount = 0,
     this.initialPage = 0,
     this.initialRtl = false,
   });
@@ -21,10 +28,10 @@ class ReaderScreen extends StatefulWidget {
   final bool initialRtl;
 
   @override
-  State<ReaderScreen> createState() => _ReaderScreenState();
+  ConsumerState<ReaderScreen> createState() => _ReaderScreenState();
 }
 
-class _ReaderScreenState extends State<ReaderScreen> {
+class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   final TransformationController _zoomController = TransformationController();
   late PageController _pageController;
   late bool _isRtl;
@@ -33,13 +40,86 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _isZoomed = false;
   late int _currentPage;
 
+  ComicArchive? _archive;
+  List<String> _pageEntries = const [];
+  final Map<int, Uint8List> _pageCache = {};
+  late int _effectivePageCount;
+  String? _loadError;
+
   @override
   void initState() {
     super.initState();
     _isRtl = widget.initialRtl;
-    _currentPage = widget.initialPage.clamp(0, widget.pageCount > 0 ? widget.pageCount - 1 : 0);
+    _effectivePageCount = widget.pageCount;
+    _currentPage = widget.initialPage.clamp(
+      0,
+      widget.pageCount > 0 ? widget.pageCount - 1 : 0,
+    );
     _pageController = PageController(initialPage: _currentPage);
     _zoomController.addListener(_onZoomChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadComicArchive());
+  }
+
+  Future<void> _loadComicArchive() async {
+    final numericId = int.tryParse(widget.comicId);
+    if (numericId == null) {
+      return;
+    }
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final comic = await (db.select(db.comics)
+            ..where((t) => t.id.equals(numericId)))
+          .getSingleOrNull();
+      if (comic == null) {
+        return;
+      }
+      final source = await (db.select(db.comicSources)
+            ..where((t) => t.id.equals(comic.sourceId)))
+          .getSingleOrNull();
+      if (source == null || source.kind != SourceKind.local) {
+        if (mounted) {
+          setState(() {
+            _effectivePageCount = comic.pageCount;
+            _currentPage = comic.currentPage;
+          });
+        }
+        return;
+      }
+      final fullPath = p.join(source.uriOrId, comic.relativePathOrId);
+      final archive = await openComicArchive(fullPath);
+      final entries = await archive.sortedPageEntries();
+      if (!mounted) {
+        await archive.close();
+        return;
+      }
+      setState(() {
+        _archive = archive;
+        _pageEntries = entries;
+        _effectivePageCount =
+            entries.isNotEmpty ? entries.length : comic.pageCount;
+        _currentPage = comic.currentPage.clamp(
+          0,
+          _effectivePageCount > 0 ? _effectivePageCount - 1 : 0,
+        );
+      });
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => _loadError = '$e');
+      }
+    }
+  }
+
+  Future<Uint8List?> _loadPageBytes(int pageIndex) async {
+    if (_pageCache.containsKey(pageIndex)) {
+      return _pageCache[pageIndex];
+    }
+    final archive = _archive;
+    if (archive == null || pageIndex < 0 || pageIndex >= _pageEntries.length) {
+      return null;
+    }
+    final bytes = await archive.readEntry(_pageEntries[pageIndex]);
+    _pageCache[pageIndex] = bytes;
+    return bytes;
   }
 
   void _onZoomChanged() {
@@ -50,11 +130,28 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
+  Future<void> _persistProgress(int page) async {
+    final numericId = int.tryParse(widget.comicId);
+    if (numericId == null || _effectivePageCount <= 0) {
+      return;
+    }
+    try {
+      await ref.read(appDatabaseProvider).updateReadingProgress(
+            comicId: numericId,
+            currentPage: page,
+            pageCount: _effectivePageCount,
+          );
+    } on Object {
+      // Ignore persistence errors inside isolated preview/tests.
+    }
+  }
+
   @override
   void dispose() {
     _zoomController.removeListener(_onZoomChanged);
     _zoomController.dispose();
     _pageController.dispose();
+    _archive?.close();
     super.dispose();
   }
 
@@ -66,7 +163,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       height: size.height,
       userEnabled: _dualPageEnabled,
     );
-    final spreads = buildReaderSpreads(widget.pageCount, dualPage: dualPage);
+    final spreads =
+        buildReaderSpreads(_effectivePageCount, dualPage: dualPage);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -76,40 +174,85 @@ class _ReaderScreenState extends State<ReaderScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            InteractiveViewer(
-              transformationController: _zoomController,
-              minScale: 1.0,
-              maxScale: 4.0,
-              panEnabled: _isZoomed,
-              child: PageView.builder(
-                controller: _pageController,
-                reverse: _isRtl,
-                physics: _isZoomed
-                    ? const NeverScrollableScrollPhysics()
-                    : const PageScrollPhysics(),
-                itemCount: spreads.length,
-                onPageChanged: (spreadIndex) {
-                  setState(() => _currentPage = spreads[spreadIndex].first);
-                },
-                itemBuilder: (context, index) {
-                  final pages = spreads[index];
-                  final ordered =
-                      _isRtl && pages.length == 2 ? pages.reversed.toList() : pages;
-                  return Row(
-                    children: [
-                      for (final pageIndex in ordered)
-                        Expanded(
-                          child: _ComicPagePlaceholder(
-                            comicId: widget.comicId,
-                            pageNumber: pageIndex + 1,
-                            pageCount: widget.pageCount,
+            if (_loadError != null)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Unable to open comic:\n$_loadError',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                ),
+              )
+            else if (spreads.isEmpty)
+              const Center(
+                child: Text(
+                  'No readable pages found.',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              )
+            else
+              InteractiveViewer(
+                transformationController: _zoomController,
+                minScale: 1.0,
+                maxScale: 4.0,
+                panEnabled: _isZoomed,
+                child: PageView.builder(
+                  controller: _pageController,
+                  reverse: _isRtl,
+                  physics: _isZoomed
+                      ? const NeverScrollableScrollPhysics()
+                      : const PageScrollPhysics(),
+                  itemCount: spreads.length,
+                  onPageChanged: (spreadIndex) {
+                    final newPage = spreads[spreadIndex].first;
+                    setState(() => _currentPage = newPage);
+                    _persistProgress(newPage);
+                  },
+                  itemBuilder: (context, index) {
+                    final pages = spreads[index];
+                    final ordered = _isRtl && pages.length == 2
+                        ? pages.reversed.toList()
+                        : pages;
+                    return Row(
+                      children: [
+                        for (final pageIndex in ordered)
+                          Expanded(
+                            child: _archive == null
+                                ? _ComicPagePlaceholder(
+                                    comicId: widget.comicId,
+                                    pageNumber: pageIndex + 1,
+                                    pageCount: _effectivePageCount,
+                                  )
+                                : FutureBuilder<Uint8List?>(
+                                    future: _loadPageBytes(pageIndex),
+                                    builder: (context, snapshot) {
+                                      final data = snapshot.data;
+                                      if (data != null) {
+                                        return Image.memory(
+                                          data,
+                                          fit: BoxFit.contain,
+                                        );
+                                      }
+                                      if (snapshot.hasError) {
+                                        return _ComicPagePlaceholder(
+                                          comicId: widget.comicId,
+                                          pageNumber: pageIndex + 1,
+                                          pageCount: _effectivePageCount,
+                                        );
+                                      }
+                                      return const Center(
+                                        child: CircularProgressIndicator(),
+                                      );
+                                    },
+                                  ),
                           ),
-                        ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
-            ),
             if (_showOverlay)
               Positioned(
                 top: 0,
@@ -129,7 +272,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         ),
                         Expanded(
                           child: Text(
-                            'Page ${_currentPage + 1} / ${widget.pageCount}',
+                            _effectivePageCount == 0
+                                ? 'Reader'
+                                : 'Page ${_currentPage + 1} / $_effectivePageCount',
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w700,

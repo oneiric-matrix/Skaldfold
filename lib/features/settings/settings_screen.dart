@@ -408,7 +408,20 @@ class SettingsScreen extends ConsumerWidget {
           .read(authControllerProvider.notifier)
           .requireGoogleAccessToken(),
     );
+    Directory? coversDir;
+    Directory? tempDir;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      coversDir = Directory(p.join(docs.path, 'covers'));
+      final cache = await getTemporaryDirectory();
+      tempDir = Directory(p.join(cache.path, 'scan_tmp'));
+    } on Object {
+      coversDir = null;
+      tempDir = null;
+    }
     final res = await ref.read(libraryActionsProvider).rescanAllSources(
+          coversDirectory: coversDir,
+          tempDirectory: tempDir,
           googleDriveClient: driveClient,
         );
     if (context.mounted) {

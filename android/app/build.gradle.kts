@@ -68,4 +68,5 @@ flutter {
 
 dependencies {
     implementation("com.github.junrar:junrar:7.5.5")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

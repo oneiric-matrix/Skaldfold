@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -5,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:skaldfold/core/archive/comic_archive.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/metadata/cover_ocr.dart';
 import 'package:skaldfold/core/metadata/filename_parser.dart';
 import 'package:skaldfold/core/metadata/metadata_lookup.dart';
 import 'package:skaldfold/data/db/app_database.dart';
@@ -24,6 +26,13 @@ String deriveTitleFromFilename(String filePath) {
   return spaced.replaceAll(RegExp(r'\s+'), ' ');
 }
 
+/// Callback invoked as comics finish scanning (`completed` of `total`).
+typedef ScanProgressCallback = void Function(
+  int completed,
+  int total,
+  String currentTitle,
+);
+
 /// Summary returned after rescanning a comic source folder.
 class ScanResult {
   const ScanResult({
@@ -37,22 +46,87 @@ class ScanResult {
   final List<String> errors;
 }
 
+/// Runs [worker] over [items] using at most [concurrency] simultaneous tasks.
+Future<void> _runBoundedPool<T>(
+  List<T> items, {
+  required int concurrency,
+  required Future<void> Function(T item) worker,
+}) async {
+  if (items.isEmpty) {
+    return;
+  }
+  final workerCount = concurrency < 1
+      ? 1
+      : (concurrency > items.length ? items.length : concurrency);
+  var nextIndex = 0;
+
+  Future<void> runWorker() async {
+    while (true) {
+      final index = nextIndex;
+      if (index >= items.length) {
+        return;
+      }
+      nextIndex = index + 1;
+      await worker(items[index]);
+    }
+  }
+
+  await Future.wait(List.generate(workerCount, (_) => runWorker()));
+}
+
 /// Scans linked folders for `.cbr`/`.cbz` archives, updates [AppDatabase],
-/// caches extracted cover bytes, and marks missing comics non-destructively.
+/// caches extracted cover bytes, runs on-device OCR on covers to extract
+/// author credits, and marks missing comics non-destructively.
+///
+/// For cloud sources (Google Drive), each comic is downloaded to a temporary
+/// file in parallel, its cover and metadata are extracted and OCR'd, and the
+/// temporary archive is deleted immediately so it is reloaded on demand when
+/// the user opens it in the Reader.
 class FolderScanner {
   FolderScanner({
     required this.database,
     this.coversDirectory,
+    this.tempDirectory,
     this.rarBackend,
+    this.coverOcr,
     this.metadataLookup,
+    this.maxConcurrency = 3,
     http.Client? httpClient,
   }) : _httpClient = httpClient;
 
   final AppDatabase database;
   final Directory? coversDirectory;
+  final Directory? tempDirectory;
   final RarBackend? rarBackend;
+  final CoverTextRecognizer? coverOcr;
   final ComicMetadataLookup? metadataLookup;
+  final int maxConcurrency;
   final http.Client? _httpClient;
+
+  Directory _resolveTempDirectory() {
+    if (tempDirectory != null) {
+      return tempDirectory!;
+    }
+    if (coversDirectory != null) {
+      return Directory(p.join(coversDirectory!.parent.path, 'scan_tmp'));
+    }
+    return Directory(p.join(Directory.systemTemp.path, 'skaldfold_scan_tmp'));
+  }
+
+  Future<String?> _writeCoverBytes({
+    required int sourceId,
+    required String key,
+    required Uint8List bytes,
+  }) async {
+    if (coversDirectory == null || bytes.isEmpty) {
+      return null;
+    }
+    await coversDirectory!.create(recursive: true);
+    final safeName = '${sourceId}_${key.hashCode.abs()}.img';
+    final coverFile = File(p.join(coversDirectory!.path, safeName));
+    await coverFile.writeAsBytes(bytes);
+    return coverFile.path;
+  }
 
   Future<String?> _downloadCoverUrl({
     required int sourceId,
@@ -68,93 +142,146 @@ class FolderScanner {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return null;
       }
-      await coversDirectory!.create(recursive: true);
-      final safeName = '${sourceId}_${key.hashCode.abs()}.img';
-      final coverFile = File(p.join(coversDirectory!.path, safeName));
-      await coverFile.writeAsBytes(response.bodyBytes);
-      return coverFile.path;
+      return _writeCoverBytes(
+        sourceId: sourceId,
+        key: key,
+        bytes: response.bodyBytes,
+      );
     } on Object {
       return null;
     }
   }
 
-  /// Scans all files inside [source.uriOrId] for a [SourceKind.local] source.
+  Future<String?> _runOcrAuthor({
+    required String? coverPath,
+    required String title,
+  }) async {
+    if (coverPath == null || coverOcr == null) {
+      return null;
+    }
+    try {
+      final lines = await coverOcr!.recognizeText(coverPath);
+      return extractAuthorFromOcrLines(lines, comicTitle: title);
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _indexArchiveFile({
+    required int sourceId,
+    required String relativeKey,
+    required String filePath,
+    required String displayName,
+    required DateTime timestamp,
+  }) async {
+    final parsedName = parseComicFilename(displayName);
+    final archive = await openComicArchive(
+      filePath,
+      rarBackend: rarBackend,
+    );
+    try {
+      final info = await archive.readComicInfo();
+      final pages = await archive.sortedPageEntries();
+      final title = info?.title ?? deriveTitleFromFilename(displayName);
+      var author = info?.author;
+      final pageCount = info?.pageCount ?? pages.length;
+
+      String? coverPath;
+      if (coversDirectory != null) {
+        final coverBytes = await archive.readCoverBytes(comicInfo: info);
+        if (coverBytes != null) {
+          coverPath = await _writeCoverBytes(
+            sourceId: sourceId,
+            key: relativeKey,
+            bytes: coverBytes,
+          );
+        }
+      }
+
+      if (author == null && coverPath != null) {
+        author = await _runOcrAuthor(coverPath: coverPath, title: title);
+      }
+
+      if (author == null && metadataLookup != null) {
+        final enriched = await metadataLookup!.lookup(parsedName);
+        author = enriched?.author;
+        coverPath ??= await _downloadCoverUrl(
+          sourceId: sourceId,
+          key: relativeKey,
+          coverUrl: enriched?.coverUrl,
+        );
+      }
+
+      await database.upsertComicFromScan(
+        sourceId: sourceId,
+        relativePathOrId: relativeKey,
+        title: title,
+        author: author,
+        series: info?.series,
+        issueNumber: info?.number ?? parsedName.issueNumber,
+        pageCount: pageCount,
+        coverPath: coverPath,
+        now: timestamp,
+      );
+    } finally {
+      await archive.close();
+    }
+  }
+
+  /// Scans all files inside [source.uriOrId] for a [SourceKind.local] source
+  /// in parallel. Never deletes local source files.
   Future<ScanResult> scanLocalSource(
     ComicSource source, {
     DateTime? now,
+    ScanProgressCallback? onProgress,
   }) async {
     final timestamp = now ?? DateTime.now().toUtc();
     final rootDir = Directory(source.uriOrId);
     final seenKeys = <String>{};
     final errors = <String>[];
+    final files = <File>[];
     var addedOrUpdated = 0;
 
     if (await rootDir.exists()) {
       final entities = await rootDir.list(recursive: true).toList();
       for (final entity in entities) {
-        if (entity is! File || !isSupportedComicFile(entity.path)) {
-          continue;
-        }
-        final relativeKey =
-            p.relative(entity.path, from: rootDir.path).replaceAll('\\', '/');
-        seenKeys.add(relativeKey);
-
-        try {
-          final archive = await openComicArchive(
-            entity.path,
-            rarBackend: rarBackend,
-          );
-          try {
-            final info = await archive.readComicInfo();
-            final pages = await archive.sortedPageEntries();
-            final parsedName = parseComicFilename(entity.path);
-            final title = info?.title ?? deriveTitleFromFilename(entity.path);
-            var author = info?.author;
-            final pageCount = info?.pageCount ?? pages.length;
-
-            String? coverPath;
-            if (coversDirectory != null) {
-              final coverBytes = await archive.readCoverBytes(comicInfo: info);
-              if (coverBytes != null) {
-                await coversDirectory!.create(recursive: true);
-                final safeName =
-                    '${source.id}_${relativeKey.hashCode.abs()}.img';
-                final coverFile = File(p.join(coversDirectory!.path, safeName));
-                await coverFile.writeAsBytes(coverBytes);
-                coverPath = coverFile.path;
-              }
-            }
-
-            if (author == null && metadataLookup != null) {
-              final enriched = await metadataLookup!.lookup(parsedName);
-              author = enriched?.author;
-              coverPath ??= await _downloadCoverUrl(
-                sourceId: source.id,
-                key: relativeKey,
-                coverUrl: enriched?.coverUrl,
-              );
-            }
-
-            await database.upsertComicFromScan(
-              sourceId: source.id,
-              relativePathOrId: relativeKey,
-              title: title,
-              author: author,
-              series: info?.series,
-              issueNumber: info?.number ?? parsedName.issueNumber,
-              pageCount: pageCount,
-              coverPath: coverPath,
-              now: timestamp,
-            );
-            addedOrUpdated++;
-          } finally {
-            await archive.close();
-          }
-        } on Object catch (e) {
-          errors.add('$relativeKey: $e');
+        if (entity is File && isSupportedComicFile(entity.path)) {
+          files.add(entity);
         }
       }
     }
+
+    var completed = 0;
+    await _runBoundedPool<File>(
+      files,
+      concurrency: maxConcurrency,
+      worker: (entity) async {
+        final relativeKey =
+            p.relative(entity.path, from: rootDir.path).replaceAll('\\', '/');
+        seenKeys.add(relativeKey);
+        final displayName = p.basename(entity.path);
+
+        try {
+          await _indexArchiveFile(
+            sourceId: source.id,
+            relativeKey: relativeKey,
+            filePath: entity.path,
+            displayName: displayName,
+            timestamp: timestamp,
+          );
+          addedOrUpdated++;
+        } on Object catch (e) {
+          errors.add('$relativeKey: $e');
+        } finally {
+          completed++;
+          onProgress?.call(
+            completed,
+            files.length,
+            deriveTitleFromFilename(displayName),
+          );
+        }
+      },
+    );
 
     final markedMissing = await database.markMissingComicsForSource(
       sourceId: source.id,
@@ -175,16 +302,21 @@ class FolderScanner {
     );
   }
 
-  /// Recursively scans a Google Drive folder using [client], indexing all
-  /// `.cbr` and `.cbz` entries without downloading full archives upfront.
+  /// Recursively scans a Google Drive folder using [client]. For every comic
+  /// found, downloads it to a temp file in parallel, extracts the cover (first
+  /// page / 4-tier selector), page count, and `ComicInfo.xml`, runs on-device
+  /// OCR on the cover to infer the author, and deletes the temp archive so it
+  /// is reloaded lazily when read.
   Future<ScanResult> scanGoogleDriveSource(
     ComicSource source,
     CloudFolderClient client, {
     DateTime? now,
+    ScanProgressCallback? onProgress,
   }) async {
     final timestamp = now ?? DateTime.now().toUtc();
     final seenIds = <String>{};
     final errors = <String>[];
+    final comicEntries = <CloudEntry>[];
     var addedOrUpdated = 0;
 
     final queue = <String>[source.uriOrId];
@@ -207,38 +339,63 @@ class FolderScanner {
       for (final entry in children) {
         if (entry.isFolder) {
           queue.add(entry.id);
-          continue;
+        } else if (isSupportedComicFile(entry.name)) {
+          if (seenIds.add(entry.id)) {
+            comicEntries.add(entry);
+          }
         }
-        if (!isSupportedComicFile(entry.name)) {
-          continue;
-        }
-        seenIds.add(entry.id);
-        final parsedName = parseComicFilename(entry.name);
-        String? author;
-        String? coverPath;
-
-        if (metadataLookup != null) {
-          final enriched = await metadataLookup!.lookup(parsedName);
-          author = enriched?.author;
-          coverPath = await _downloadCoverUrl(
-            sourceId: source.id,
-            key: entry.id,
-            coverUrl: enriched?.coverUrl,
-          );
-        }
-
-        await database.upsertComicFromScan(
-          sourceId: source.id,
-          relativePathOrId: entry.id,
-          title: deriveTitleFromFilename(entry.name),
-          author: author,
-          issueNumber: parsedName.issueNumber,
-          coverPath: coverPath,
-          now: timestamp,
-        );
-        addedOrUpdated++;
       }
     }
+
+    final tmpDir = _resolveTempDirectory();
+    await tmpDir.create(recursive: true);
+
+    var completed = 0;
+    await _runBoundedPool<CloudEntry>(
+      comicEntries,
+      concurrency: maxConcurrency,
+      worker: (entry) async {
+        final ext = p.extension(entry.name).toLowerCase();
+        final tempFile = File(
+          p.join(tmpDir.path, 'scan_${source.id}_${entry.id.hashCode.abs()}$ext'),
+        );
+        final parsedName = parseComicFilename(entry.name);
+        final fallbackTitle = deriveTitleFromFilename(entry.name);
+
+        try {
+          await client.downloadFile(entry.id, tempFile);
+          await _indexArchiveFile(
+            sourceId: source.id,
+            relativeKey: entry.id,
+            filePath: tempFile.path,
+            displayName: entry.name,
+            timestamp: timestamp,
+          );
+          addedOrUpdated++;
+        } on Object catch (e) {
+          errors.add('${entry.name}: $e');
+          // Keep the comic indexed even if download/extraction failed.
+          await database.upsertComicFromScan(
+            sourceId: source.id,
+            relativePathOrId: entry.id,
+            title: fallbackTitle,
+            issueNumber: parsedName.issueNumber,
+            now: timestamp,
+          );
+          addedOrUpdated++;
+        } finally {
+          if (await tempFile.exists()) {
+            try {
+              await tempFile.delete();
+            } on Object {
+              // Best-effort cleanup of temporary archive.
+            }
+          }
+          completed++;
+          onProgress?.call(completed, comicEntries.length, fallbackTitle);
+        }
+      },
+    );
 
     final markedMissing = errors.isNotEmpty && seenIds.isEmpty
         ? 0

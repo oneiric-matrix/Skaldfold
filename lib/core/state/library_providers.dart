@@ -314,6 +314,9 @@ final cachedComicIdsProvider = StreamProvider<Set<int>>((ref) {
       .map((rows) => rows.map((r) => r.comicId).toSet());
 });
 
+/// Reactive set of comic IDs currently being downloaded for offline reading.
+final downloadingComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
+
 final libraryActionsProvider = Provider<LibraryActions>((ref) {
   return LibraryActions(ref.watch(appDatabaseProvider));
 });

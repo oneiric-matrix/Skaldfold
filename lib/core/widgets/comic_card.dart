@@ -12,6 +12,7 @@ class ComicCard extends StatelessWidget {
     this.progress = 0.0,
     this.isMissing = false,
     this.isSelected = false,
+    this.isDownloading = false,
     this.coverWidget,
     this.onTap,
     this.onLongPress,
@@ -21,6 +22,7 @@ class ComicCard extends StatelessWidget {
   final double progress;
   final bool isMissing;
   final bool isSelected;
+  final bool isDownloading;
   final Widget? coverWidget;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -66,6 +68,48 @@ class ComicCard extends StatelessWidget {
                       backgroundColor: Colors.black54,
                       valueColor: const AlwaysStoppedAnimation<Color>(
                         PanelPopTheme.tangerinePop,
+                      ),
+                    ),
+                  ),
+                if (isDownloading)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: PanelPopTheme.darkSurfaceLowest
+                            .withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: PanelPopTheme.tangerinePop,
+                          width: 1.2,
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 10,
+                            height: 10,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: PanelPopTheme.tangerinePop,
+                            ),
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'DL',
+                            style: TextStyle(
+                              fontSize: 8,
+                              fontWeight: FontWeight.w800,
+                              color: PanelPopTheme.tangerinePop,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

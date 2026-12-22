@@ -52,6 +52,9 @@ Future<void> _downloadComicsOffline(
     var failed = 0;
     final now = DateTime.now().toUtc();
     for (final comic in driveComics) {
+      ref.read(downloadingComicIdsProvider.notifier).update(
+            (s) => {...s, comic.id},
+          );
       try {
         final uri = Uri.https(
           'www.googleapis.com',
@@ -78,6 +81,10 @@ Future<void> _downloadComicsOffline(
         ok++;
       } on Object {
         failed++;
+      } finally {
+        ref.read(downloadingComicIdsProvider.notifier).update(
+              (s) => {...s}..remove(comic.id),
+            );
       }
     }
     if (context.mounted) {
@@ -229,13 +236,19 @@ class ComicDetailScreen extends ConsumerWidget {
             builder: (context, ref, _) {
               final cachedIds =
                   ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
+              final downloadingIds = ref.watch(downloadingComicIdsProvider);
               final isCached = cachedIds.contains(comic.id);
+              final isDownloading = downloadingIds.contains(comic.id);
               return StitchOutlinedButton(
-                icon: isCached ? Icons.download_done : Icons.download,
+                icon: isCached
+                    ? Icons.download_done
+                    : (isDownloading ? Icons.downloading : Icons.download),
                 label: isCached
                     ? 'Downloaded for Offline'
-                    : 'Download for Offline',
-                onPressed: comic.isMissing || isCached
+                    : (isDownloading
+                        ? 'Downloading...'
+                        : 'Download for Offline'),
+                onPressed: comic.isMissing || isCached || isDownloading
                     ? null
                     : () => _downloadComicsOffline(context, ref, [comic]),
               );

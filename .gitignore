@@ -63,3 +63,16 @@ Thumbs.db
 
 # Antigravity agent scratch & cache
 .gemini/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+*.iml
+pubspec.overrides.yaml
+app.*.symbols
+app.*.map.json
+

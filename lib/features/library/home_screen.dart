@@ -46,6 +46,123 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _rescanning = false;
+  final Set<int> _selectedIds = {};
+
+  void _toggleSelected(int comicId) {
+    setState(() {
+      if (!_selectedIds.add(comicId)) {
+        _selectedIds.remove(comicId);
+      }
+    });
+  }
+
+  Future<void> _addSelectedToQueue() async {
+    final ids = _selectedIds.toList();
+    if (ids.isEmpty) {
+      return;
+    }
+    final actions = ref.read(libraryActionsProvider);
+    for (final id in ids) {
+      await actions.addToCurrentQueue(id);
+    }
+    if (mounted) {
+      setState(() => _selectedIds.clear());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added ${ids.length} comic(s) to queue.')),
+      );
+    }
+  }
+
+  Future<void> _showAddSelectedToListDialog() async {
+    final ids = _selectedIds.toList();
+    if (ids.isEmpty) {
+      return;
+    }
+    final lists = ref.read(readingListsStreamProvider).valueOrNull ?? const [];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Add ${ids.length} to Reading List'),
+        content: lists.isEmpty
+            ? const Text('No reading lists yet. Create a new one below.')
+            : SizedBox(
+                width: 300,
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final list in lists)
+                      ListTile(
+                        title: Text(list.name),
+                        onTap: () async {
+                          final actions = ref.read(libraryActionsProvider);
+                          for (final id in ids) {
+                            await actions.addComicToReadingList(
+                              listId: list.id,
+                              comicId: id,
+                            );
+                          }
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext);
+                          }
+                          if (mounted) {
+                            setState(() => _selectedIds.clear());
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Added ${ids.length} comic(s) to "${list.name}".',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              final name = await showDialog<String>(
+                context: context,
+                builder: (_) => const _NameInputDialog(
+                  title: 'New Reading List',
+                  label: 'List name',
+                  actionLabel: 'Create',
+                ),
+              );
+              if (name == null || name.isEmpty || !mounted) {
+                return;
+              }
+              final actions = ref.read(libraryActionsProvider);
+              final newListId = await actions.createReadingList(name);
+              for (final id in ids) {
+                await actions.addComicToReadingList(
+                  listId: newListId,
+                  comicId: id,
+                );
+              }
+              if (mounted) {
+                setState(() => _selectedIds.clear());
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Created "$name" with ${ids.length} comic(s).',
+                    ),
+                  ),
+                );
+              }
+            },
+            child: const Text('New List'),
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _handleRescan() async {
     if (widget.onRescan != null) {
@@ -222,10 +339,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
 
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: const SkaldfoldLogo(size: 30),
-        actions: [
+      appBar: _selectedIds.isNotEmpty
+          ? AppBar(
+              automaticallyImplyLeading: false,
+              title: Text(
+                '${_selectedIds.length} SELECTED',
+                style: PanelPopTheme.display(22),
+              ),
+              actions: [
+                TextButton.icon(
+                  onPressed: _addSelectedToQueue,
+                  icon: const Icon(Icons.queue_play_next, size: 18),
+                  label: const Text('Queue'),
+                ),
+                TextButton.icon(
+                  onPressed: _showAddSelectedToListDialog,
+                  icon: const Icon(Icons.playlist_add, size: 18),
+                  label: const Text('List'),
+                ),
+                IconButton(
+                  tooltip: 'Deselect All',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() => _selectedIds.clear()),
+                ),
+              ],
+            )
+          : AppBar(
+              automaticallyImplyLeading: false,
+              title: const SkaldfoldLogo(size: 30),
+              actions: [
           IconButton(
             tooltip: 'Downloads',
             icon: const Icon(Icons.download_for_offline_outlined),
@@ -409,13 +551,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               itemCount: comics.length,
               itemBuilder: (context, index) {
                 final comic = comics[index];
+                final isSelected = _selectedIds.contains(comic.id);
                 return ComicCard(
                   title: comic.title,
                   progress: comicProgress(comic),
                   isMissing: comic.isMissing,
+                  isSelected: isSelected,
                   coverWidget: buildCoverWidget(comic),
-                  onTap: () => context.push('/comic/${comic.id}'),
-                  onLongPress: () => _showQuickAddSheet(comic),
+                  onTap: () {
+                    if (_selectedIds.isNotEmpty) {
+                      _toggleSelected(comic.id);
+                    } else {
+                      context.push('/comic/${comic.id}');
+                    }
+                  },
+                  onLongPress: () => _toggleSelected(comic.id),
                 );
               },
             ),

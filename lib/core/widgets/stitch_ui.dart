@@ -207,6 +207,13 @@ class StitchBottomNav extends StatelessWidget {
                 onTap: () => context.go('/home'),
               ),
               _NavItem(
+                icon: Icons.bookmarks_outlined,
+                selectedIcon: Icons.bookmarks,
+                label: 'Lists',
+                selected: currentIndex == 3,
+                onTap: () => context.push('/downloads'),
+              ),
+              _NavItem(
                 icon: Icons.queue_play_next_outlined,
                 selectedIcon: Icons.queue_play_next,
                 label: 'Queue',

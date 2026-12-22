@@ -11,6 +11,7 @@ class ComicCard extends StatelessWidget {
     required this.title,
     this.progress = 0.0,
     this.isMissing = false,
+    this.isSelected = false,
     this.coverWidget,
     this.onTap,
     this.onLongPress,
@@ -19,6 +20,7 @@ class ComicCard extends StatelessWidget {
   final String title;
   final double progress;
   final bool isMissing;
+  final bool isSelected;
   final Widget? coverWidget;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -40,7 +42,10 @@ class ComicCard extends StatelessWidget {
                   ? PanelPopTheme.darkSurface
                   : PanelPopTheme.lightSurfaceLow,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: borderColor, width: 1.5),
+              border: Border.all(
+                color: isSelected ? PanelPopTheme.tangerinePop : borderColor,
+                width: isSelected ? 2.5 : 1.5,
+              ),
             ),
             clipBehavior: Clip.antiAlias,
             child: Stack(
@@ -61,6 +66,24 @@ class ComicCard extends StatelessWidget {
                       backgroundColor: Colors.black54,
                       valueColor: const AlwaysStoppedAnimation<Color>(
                         PanelPopTheme.tangerinePop,
+                      ),
+                    ),
+                  ),
+                if (isSelected)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: const BoxDecoration(
+                        color: PanelPopTheme.tangerinePop,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.check,
+                        size: 16,
+                        color: Colors.black87,
                       ),
                     ),
                   ),

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
+import 'package:skaldfold/core/archive/platform_rar_backend.dart';
 import 'package:skaldfold/core/metadata/comic_info_parser.dart';
 import 'package:skaldfold/core/metadata/cover_selector.dart';
 
@@ -230,6 +231,6 @@ Future<ComicArchive> openComicArchive(
     ComicArchiveFormat.cbz => CbzComicArchive(filePath),
     ComicArchiveFormat.cbrRar4 ||
     ComicArchiveFormat.cbrRar5 =>
-      CbrComicArchive(filePath, backend: rarBackend),
+      CbrComicArchive(filePath, backend: rarBackend ?? defaultRarBackend()),
   };
 }

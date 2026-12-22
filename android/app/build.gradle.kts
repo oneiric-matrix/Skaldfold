@@ -61,3 +61,7 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    implementation("com.github.junrar:junrar:7.5.5")
+}

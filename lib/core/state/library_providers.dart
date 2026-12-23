@@ -237,6 +237,7 @@ class LibraryActions {
     CloudFolderClient? googleDriveClient,
     ScanProgressCallback? onProgress,
     void Function(int comicId, bool isScanning)? onScanningChanged,
+    void Function(int comicId, String? stage)? onScanStageChanged,
     bool Function()? isOnline,
     bool Function(int comicId)? shouldSkipComic,
   }) async {
@@ -313,6 +314,7 @@ class LibraryActions {
           entryNamesById: driveEntryNames[source.id] ?? const {},
           onProgress: onProgress,
           onScanningChanged: onScanningChanged,
+          onScanStageChanged: onScanStageChanged,
           isOnline: online,
           shouldSkipComic: shouldSkipComic,
         );
@@ -384,6 +386,10 @@ final globalScanStateProvider =
 
 /// Reactive set of comic IDs whose cover/metadata scan is currently in progress.
 final scanningComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
+
+/// Live per-comic scan stage label (e.g. `'COVER'`, `'EXTRACT'`, `'META'`).
+final scanStatusProvider =
+    StateProvider<Map<int, String>>((ref) => const {});
 
 /// ID of the comic currently open in the Reader, so background scans skip it.
 final activeReaderComicIdProvider = StateProvider<int?>((ref) => null);

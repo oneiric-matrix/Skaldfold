@@ -527,6 +527,7 @@ class FolderScanner {
     DateTime? now,
     ScanProgressCallback? onProgress,
     void Function(int comicId, bool isScanning)? onScanningChanged,
+    void Function(int comicId, String? stage)? onScanStageChanged,
     bool Function()? isOnline,
     bool Function(int comicId)? shouldSkipComic,
   }) async {
@@ -573,11 +574,13 @@ class FolderScanner {
               comic.coverPath != null && comic.coverPath!.isNotEmpty;
 
           if (!hasCover) {
+            onScanStageChanged?.call(comicId, 'COVER');
             final cachedBytes = await web_store.readWebArchive(comicId);
             if (!online() || skip(comicId)) {
               continue;
             }
             if (cachedBytes != null && cachedBytes.isNotEmpty) {
+              onScanStageChanged?.call(comicId, 'EXTRACT');
               await extractAndSaveWebCover(
                 db: database,
                 sourceId: source.id,
@@ -601,6 +604,7 @@ class FolderScanner {
                   continue;
                 }
                 if (rangeRaw.isNotEmpty) {
+                  onScanStageChanged?.call(comicId, 'EXTRACT');
                   await extractAndSaveWebCover(
                     db: database,
                     sourceId: source.id,
@@ -623,12 +627,14 @@ class FolderScanner {
                 gotCover = false;
               }
               if (!gotCover && online() && !skip(comicId)) {
+                onScanStageChanged?.call(comicId, 'COVER');
                 final fullRaw =
                     await client.downloadBytes(comic.relativePathOrId);
                 if (!online() || skip(comicId)) {
                   continue;
                 }
                 if (fullRaw.isNotEmpty) {
+                  onScanStageChanged?.call(comicId, 'EXTRACT');
                   await extractAndSaveWebCover(
                     db: database,
                     sourceId: source.id,
@@ -655,6 +661,7 @@ class FolderScanner {
               .getSingleOrNull();
           author = current?.author ?? author;
           if (author == null && metadataLookup != null) {
+            onScanStageChanged?.call(comicId, 'META');
             try {
               final enriched = await metadataLookup!.lookup(parsedName);
               if (!online() || skip(comicId)) {
@@ -685,6 +692,7 @@ class FolderScanner {
             completed++;
             onProgress?.call(completed, pending.length, fallbackTitle);
           }
+          onScanStageChanged?.call(comicId, null);
           onScanningChanged?.call(comicId, false);
         }
       }
@@ -711,11 +719,13 @@ class FolderScanner {
           ),
         );
         onScanningChanged?.call(comic.id, true);
+        onScanStageChanged?.call(comic.id, 'COVER');
         try {
           await client.downloadFile(comic.relativePathOrId, tempFile);
           if (!online() || skip(comic.id)) {
             continue;
           }
+          onScanStageChanged?.call(comic.id, 'EXTRACT');
           await _indexArchiveFile(
             sourceId: source.id,
             relativeKey: comic.relativePathOrId,
@@ -740,6 +750,7 @@ class FolderScanner {
               // Best-effort cleanup of temporary archive.
             }
           }
+          onScanStageChanged?.call(comic.id, null);
           onScanningChanged?.call(comic.id, false);
         }
       }

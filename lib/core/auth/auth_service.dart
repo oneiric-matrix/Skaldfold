@@ -346,6 +346,8 @@ class AuthController extends StateNotifier<AuthSession?> {
   }
 
   Future<String>? _inFlightTokenRequest;
+  DateTime? _lastAuthFailureAt;
+  static const Duration _kAuthFailureCooldown = Duration(seconds: 30);
 
   /// Returns a cached (up to 55-minute TTL) or fresh Google OAuth access
   /// token for Drive API v3 calls.
@@ -368,6 +370,15 @@ class AuthController extends StateNotifier<AuthSession?> {
         'Google session expired. Tap Rescan to sign in again.',
       );
     }
+    if (kIsWeb && _lastAuthFailureAt != null) {
+      final elapsed = DateTime.now().toUtc().difference(_lastAuthFailureAt!);
+      if (elapsed < _kAuthFailureCooldown) {
+        final remaining = (_kAuthFailureCooldown - elapsed).inSeconds;
+        throw AuthException(
+          'Google sign-in paused after a recent error. Try again in ${remaining}s.',
+        );
+      }
+    }
     // Single-flight guard: share one OAuth prompt if multiple requests fire.
     final pending = _inFlightTokenRequest;
     if (pending != null) {
@@ -387,22 +398,33 @@ class AuthController extends StateNotifier<AuthSession?> {
 
     final expiry = DateTime.now().toUtc().add(kGoogleAccessTokenCacheTtl);
     if (kIsWeb) {
-      final auth = await GoogleSignIn.instance.authorizationClient
-          .authorizeScopes(kGoogleDriveScopes);
-      final token = auth.accessToken;
-      final current = state;
-      if (current != null) {
-        final updated = AuthSession(
-          username: current.username,
-          email: current.email,
-          provider: current.provider,
-          googleAccessToken: token,
-          googleAccessTokenExpiresAt: expiry,
+      try {
+        final auth = await GoogleSignIn.instance.authorizationClient
+            .authorizeScopes(kGoogleDriveScopes);
+        final token = auth.accessToken;
+        _lastAuthFailureAt = null;
+        final current = state;
+        if (current != null) {
+          final updated = AuthSession(
+            username: current.username,
+            email: current.email,
+            provider: current.provider,
+            googleAccessToken: token,
+            googleAccessTokenExpiresAt: expiry,
+          );
+          await _persistSession(updated);
+          state = updated;
+        }
+        return token;
+      } on AuthException {
+        _lastAuthFailureAt = DateTime.now().toUtc();
+        rethrow;
+      } on Object {
+        _lastAuthFailureAt = DateTime.now().toUtc();
+        throw const AuthException(
+          'Google session expired or popup was blocked. Tap Rescan to reconnect.',
         );
-        await _persistSession(updated);
-        state = updated;
       }
-      return token;
     }
 
     final account = await GoogleSignIn.instance.authenticate(
@@ -435,6 +457,7 @@ class AuthController extends StateNotifier<AuthSession?> {
         // Ignore sign-out errors when offline.
       }
     }
+    _lastAuthFailureAt = null;
     await _persistSession(null);
     state = null;
   }

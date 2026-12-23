@@ -47,6 +47,16 @@ Widget? buildCoverWidget(Comic comic) {
   return Image.file(file, fit: BoxFit.cover);
 }
 
+/// In-memory cache of IndexedDB cover `Future`s so rebuilding cards never
+/// re-reads IndexedDB or flickers blank.
+final Map<int, Future<Uint8List?>> _webCoverFutureCache = {};
+
+/// Clears the cached cover `Future` for [comicId] so a newly extracted cover
+/// is displayed on the next build.
+void invalidateWebCoverCache(int comicId) {
+  _webCoverFutureCache.remove(comicId);
+}
+
 class _WebCoverImage extends StatelessWidget {
   const _WebCoverImage({required this.comicId});
 
@@ -54,14 +64,22 @@ class _WebCoverImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final future = _webCoverFutureCache.putIfAbsent(
+      comicId,
+      () => web_store.readWebArchive(-comicId),
+    );
     return FutureBuilder<Uint8List?>(
-      future: web_store.readWebArchive(-comicId),
+      future: future,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes == null || bytes.isEmpty) {
           return const SizedBox.shrink();
         }
-        return Image.memory(bytes, fit: BoxFit.cover);
+        return Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        );
       },
     );
   }
@@ -77,6 +95,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  static bool _didAutoResumeThisSession = false;
   bool _rescanning = false;
   bool _queueSelectMode = false;
   final Set<int> _selectedIds = {};
@@ -88,11 +107,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   /// Automatically resumes scanning any remaining comics that don't have a
-  /// cover yet when the app reopens online with a linked Google account.
+  /// cover yet once per session when the app reopens online.
   Future<void> _maybeAutoResumeScan() async {
-    if (!mounted || widget.onRescan != null || _rescanning) {
+    if (_didAutoResumeThisSession ||
+        !mounted ||
+        widget.onRescan != null ||
+        _rescanning) {
       return;
     }
+    _didAutoResumeThisSession = true;
     if (!conn.isBrowserOnline()) {
       return;
     }

@@ -140,6 +140,9 @@ Future<void> downloadComicsOffline(
             accessTokenProvider: () => ref
                 .read(authControllerProvider.notifier)
                 .requireGoogleAccessToken(),
+            onUnauthorized: () => ref
+                .read(authControllerProvider.notifier)
+                .clearCachedGoogleAccessToken(),
           );
           final ext = p.extension(comic.title).isNotEmpty
               ? p.extension(comic.title)

@@ -391,6 +391,9 @@ class SettingsScreen extends ConsumerWidget {
           accessTokenProvider: () => ref
               .read(authControllerProvider.notifier)
               .requireGoogleAccessToken(),
+          onUnauthorized: () => ref
+              .read(authControllerProvider.notifier)
+              .clearCachedGoogleAccessToken(),
         ),
       ),
     );
@@ -409,6 +412,9 @@ class SettingsScreen extends ConsumerWidget {
       accessTokenProvider: () => ref
           .read(authControllerProvider.notifier)
           .requireGoogleAccessToken(),
+      onUnauthorized: () => ref
+          .read(authControllerProvider.notifier)
+          .clearCachedGoogleAccessToken(),
     );
     Directory? coversDir;
     Directory? tempDir;

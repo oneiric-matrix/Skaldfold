@@ -339,6 +339,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               accessTokenProvider: () => ref
                   .read(authControllerProvider.notifier)
                   .requireGoogleAccessToken(),
+              onUnauthorized: () => ref
+                  .read(authControllerProvider.notifier)
+                  .clearCachedGoogleAccessToken(),
             )
           : null;
       final result = await ref.read(libraryActionsProvider).rescanAllSources(

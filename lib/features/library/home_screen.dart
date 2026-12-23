@@ -505,9 +505,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final columns = isTablet ? 4 : 3;
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
 
-    final comics = comicsAsync.valueOrNull ?? const <Comic>[];
-    final lists = listsAsync.valueOrNull ?? const <ReadingList>[];
-    final queueCount = (queueAsync.valueOrNull ?? const <Comic>[]).length;
+    final allComics = comicsAsync.valueOrNull ?? const <Comic>[];
+    final allLists = listsAsync.valueOrNull ?? const <ReadingList>[];
+    final allQueue = queueAsync.valueOrNull ?? const <Comic>[];
+    final listComicIds =
+        ref.watch(readingListComicIdsProvider).valueOrNull ??
+            const <int, Set<int>>{};
     final downloadingIds = ref.watch(downloadingComicIdsProvider);
     final downloadProgressMap = ref.watch(downloadProgressProvider);
     final scanningIds = ref.watch(scanningComicIdsProvider);
@@ -516,37 +519,59 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final queuedDownloadIds = ref.watch(queuedDownloadIdsProvider).toSet();
     final cachedIds =
         ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
+    final isOnline = ref.watch(isOnlineProvider) && _isOnline;
+
+    // In offline mode, show ONLY downloaded items (comics, queue, lists) —
+    // never undownloaded or greyed-out items.
+    final comics = isOnline
+        ? allComics
+        : allComics.where((c) => cachedIds.contains(c.id)).toList();
+    final lists = isOnline
+        ? allLists
+        : allLists
+            .where(
+              (l) => listComicIds[l.id]?.any(cachedIds.contains) == true,
+            )
+            .toList();
+    final queueCount = isOnline
+        ? allQueue.length
+        : allQueue.where((c) => cachedIds.contains(c.id)).length;
     final reading =
         comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
-    final currentlyDownloading = comics
-        .where(
-          (c) =>
-              downloadingIds.contains(c.id) ||
-              queuedDownloadIds.contains(c.id),
-        )
-        .toList();
+    final currentlyDownloading = isOnline
+        ? comics
+            .where(
+              (c) =>
+                  downloadingIds.contains(c.id) ||
+                  queuedDownloadIds.contains(c.id),
+            )
+            .toList()
+        : const <Comic>[];
     final downloaded = comics
         .where(
           (c) =>
               cachedIds.contains(c.id) &&
-              !downloadingIds.contains(c.id) &&
-              !queuedDownloadIds.contains(c.id),
+              (!isOnline ||
+                  (!downloadingIds.contains(c.id) &&
+                      !queuedDownloadIds.contains(c.id))),
         )
         .toList();
-    final currentlyScanning = _isOnline
+    final currentlyScanning = isOnline
         ? comics.where((c) => scanningIds.contains(c.id)).toList()
         : const <Comic>[];
-    final toBeScanned = comics
-        .where(
-          (c) =>
-              !c.scanCompleted &&
-              !c.isMissing &&
-              !(_isOnline && scanningIds.contains(c.id)),
-        )
-        .toList();
-    final activeItems = comics
-        .where((c) => c.scanCompleted || c.isMissing)
-        .toList();
+    final toBeScanned = isOnline
+        ? comics
+            .where(
+              (c) =>
+                  !c.scanCompleted &&
+                  !c.isMissing &&
+                  !scanningIds.contains(c.id),
+            )
+            .toList()
+        : const <Comic>[];
+    final activeItems = isOnline
+        ? comics.where((c) => c.scanCompleted || c.isMissing).toList()
+        : downloaded;
 
     Widget buildSectionHeader(
       String title, {
@@ -843,16 +868,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   children: [
                     const Icon(Icons.folder_open, size: 38),
                     const SizedBox(height: 10),
-                    const Text(
-                      'No comics yet',
-                      style: TextStyle(
+                    Text(
+                      isOnline
+                          ? 'No comics yet'
+                          : 'No downloaded comics available offline',
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Add a local, Google Drive, or iCloud folder in Settings, then tap Rescan.',
+                      isOnline
+                          ? 'Add a local, Google Drive, or iCloud folder in Settings, then tap Rescan.'
+                          : 'Download comics while online to read them here without internet.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13, color: muted),
                     ),

@@ -23,6 +23,9 @@ void main() {
           currentQueueStreamProvider.overrideWith((_) => Stream.value(const [])),
           comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
           cachedComicIdsProvider.overrideWith((_) => Stream.value(const <int>{})),
+          readingListComicIdsProvider.overrideWith(
+            (_) => Stream.value(const <int, Set<int>>{}),
+          ),
           authControllerProvider.overrideWith(
             (_) => AuthController(enableGoogleSignIn: false),
           ),
@@ -55,6 +58,9 @@ void main() {
           currentQueueStreamProvider.overrideWith((_) => Stream.value(const [])),
           comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
           cachedComicIdsProvider.overrideWith((_) => Stream.value(const <int>{})),
+          readingListComicIdsProvider.overrideWith(
+            (_) => Stream.value(const <int, Set<int>>{}),
+          ),
           authControllerProvider.overrideWith(
             (_) => AuthController(
               initialSession: const AuthSession(
@@ -119,6 +125,9 @@ void main() {
           currentQueueStreamProvider.overrideWith((_) => Stream.value(const [])),
           comicSourcesStreamProvider.overrideWith((_) => Stream.value(const [])),
           cachedComicIdsProvider.overrideWith((_) => Stream.value(const <int>{})),
+          readingListComicIdsProvider.overrideWith(
+            (_) => Stream.value(const <int, Set<int>>{}),
+          ),
           authControllerProvider.overrideWith(
             (_) => AuthController(
               initialSession: const AuthSession(

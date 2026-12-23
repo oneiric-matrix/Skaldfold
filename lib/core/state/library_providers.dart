@@ -368,6 +368,21 @@ final cachedComicIdsProvider = StreamProvider<Set<int>>((ref) {
       .map((rows) => rows.map((r) => r.comicId).toSet());
 });
 
+/// Reactive mapping of reading list ID -> set of comic IDs in that list.
+final readingListComicIdsProvider = StreamProvider<Map<int, Set<int>>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return db.select(db.readingListItems).watch().map((rows) {
+    final map = <int, Set<int>>{};
+    for (final row in rows) {
+      map.putIfAbsent(row.listId, () => <int>{}).add(row.comicId);
+    }
+    return map;
+  });
+});
+
+/// Live online/offline state shared across every screen.
+final isOnlineProvider = StateProvider<bool>((ref) => conn.isBrowserOnline());
+
 /// Reactive set of comic IDs currently being downloaded for offline reading.
 final downloadingComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
 

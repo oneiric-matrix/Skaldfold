@@ -14,6 +14,9 @@ import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
+import 'package:skaldfold/core/widgets/connectivity_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/widgets/connectivity_web.dart'
+    as conn;
 import 'package:skaldfold/core/widgets/skaldfold_logo.dart';
 import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
@@ -77,6 +80,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _rescanning = false;
   bool _queueSelectMode = false;
   final Set<int> _selectedIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoResumeScan());
+  }
+
+  /// Automatically resumes scanning any remaining comics that don't have a
+  /// cover yet when the app reopens online with a linked Google account.
+  Future<void> _maybeAutoResumeScan() async {
+    if (!mounted || widget.onRescan != null || _rescanning) {
+      return;
+    }
+    if (!conn.isBrowserOnline()) {
+      return;
+    }
+    final session = ref.read(authControllerProvider);
+    if (session?.isGoogleLinked != true) {
+      return;
+    }
+    final comics = await ref.read(appDatabaseProvider).select(
+          ref.read(appDatabaseProvider).comics,
+        ).get();
+    final hasUncovered =
+        comics.any((c) => c.coverPath == null || c.coverPath!.isEmpty);
+    if (!hasUncovered || !mounted || _rescanning) {
+      return;
+    }
+    await _handleRescan();
+  }
 
   void _toggleSelected(int comicId) {
     setState(() {

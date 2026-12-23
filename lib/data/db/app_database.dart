@@ -188,10 +188,14 @@ class AppDatabase extends _$AppDatabase {
     final sourceComics = await (select(comics)
           ..where((t) => t.sourceId.equals(sourceId)))
         .get();
+    final cachedRows = await select(cachedFiles).get();
+    final cachedIds = cachedRows.map((r) => r.comicId).toSet();
 
     var markedCount = 0;
     for (final comic in sourceComics) {
-      if (!seenKeys.contains(comic.relativePathOrId) && !comic.isMissing) {
+      final isSeen = seenKeys.contains(comic.relativePathOrId);
+      final isCached = cachedIds.contains(comic.id);
+      if (!isSeen && !isCached && !comic.isMissing) {
         await (update(comics)..where((t) => t.id.equals(comic.id))).write(
           ComicsCompanion(
             isMissing: const Value(true),
@@ -199,6 +203,13 @@ class AppDatabase extends _$AppDatabase {
           ),
         );
         markedCount++;
+      } else if (!isSeen && isCached && comic.isMissing) {
+        await (update(comics)..where((t) => t.id.equals(comic.id))).write(
+          ComicsCompanion(
+            isMissing: const Value(false),
+            updatedAt: Value(timestamp),
+          ),
+        );
       }
     }
     return markedCount;

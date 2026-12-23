@@ -44,11 +44,40 @@ jobs:
             const fs = require("fs");
             const p = "build/web/flutter_service_worker.js";
             let sw = fs.readFileSync(p, "utf8");
-            // 1. Pre-cache offline CanvasKit renderer, fonts, DB & CBR WASM assets in CORE shell.
+            // 1. Pre-cache offline CanvasKit renderer, fonts (incl. bundled Roboto), DB & CBR WASM assets in CORE shell.
             sw = sw.replace(
               "\"assets/FontManifest.json\"];",
-              "\"assets/FontManifest.json\",\"assets/AssetManifest.bin\",\"assets/fonts/MaterialIcons-Regular.otf\",\"assets/packages/cupertino_icons/assets/CupertinoIcons.ttf\",\"assets/shaders/ink_sparkle.frag\",\"canvaskit/canvaskit.js\",\"canvaskit/canvaskit.wasm\",\"sql-wasm.js\",\"sql-wasm.wasm\",\"unrar/node-unrar-js.mjs\",\"unrar/unrar-worker.js\",\"unrar/unrar.wasm\"];"
+              "\"assets/FontManifest.json\",\"assets/AssetManifest.bin\",\"assets/fonts/MaterialIcons-Regular.otf\",\"assets/packages/cupertino_icons/assets/CupertinoIcons.ttf\",\"assets/assets/fonts/roboto-regular.ttf\",\"assets/assets/fonts/roboto-medium.ttf\",\"assets/assets/fonts/roboto-bold.ttf\",\"assets/shaders/ink_sparkle.frag\",\"canvaskit/canvaskit.js\",\"canvaskit/canvaskit.wasm\",\"sql-wasm.js\",\"sql-wasm.wasm\",\"unrar/node-unrar-js.mjs\",\"unrar/unrar-worker.js\",\"unrar/unrar.wasm\"];"
             );
+            // 2. Cache Google Fonts fetched while online so Stitch fonts stay available offline too,
+            //    and serve cached index.html for ANY navigation request (handles offline refresh & back/deep routes).
+            const methodRe = /if \(event\.request\.method !== \x27GET\x27\) \{\r?\n\s*return;\r?\n\s*\}/;
+            const navAndFontHandler = [
+              "if (event.request.method !== \x27GET\x27) {",
+              "    return;",
+              "  }",
+              "  if (event.request.mode === \x27navigate\x27) {",
+              "    return onlineFirst(event);",
+              "  }",
+              "  if (event.request.url.startsWith(\x27https://fonts.gstatic.com/\x27) || event.request.url.startsWith(\x27https://fonts.googleapis.com/\x27)) {",
+              "    event.respondWith(caches.open(CACHE_NAME).then((cache) => {",
+              "      return cache.match(event.request).then((cached) => {",
+              "        if (cached) return cached;",
+              "        return fetch(event.request).then((resp) => {",
+              "          if (resp && (resp.ok || resp.type === \x27opaque\x27)) {",
+              "            cache.put(event.request, resp.clone());",
+              "          }",
+              "          return resp;",
+              "        });",
+              "      });",
+              "    }));",
+              "    return;",
+              "  }"
+            ].join("\n");
+            if (!methodRe.test(sw)) {
+              throw new Error("Could not locate GET guard in flutter_service_worker.js");
+            }
+            sw = sw.replace(methodRe, navAndFontHandler);
             // 2. Strip GitHub Pages subpath "/Skaldfold/" when computing RESOURCES key.
             //    Without this, every request key starts with "Skaldfold/" and misses RESOURCES!
             const keyRe = /var key = event\.request\.url\.substring\(origin\.length \+ 1\);/;

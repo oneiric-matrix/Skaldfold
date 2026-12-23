@@ -43,7 +43,7 @@ class PanelPopTheme {
       fontWeight: FontWeight.w400,
       letterSpacing: 0.75,
       color: color,
-    );
+    ).copyWith(fontFamilyFallback: const ['Roboto']);
   }
 
   static TextStyle mono(
@@ -55,7 +55,7 @@ class PanelPopTheme {
       fontSize: size,
       fontWeight: weight,
       color: color,
-    );
+    ).copyWith(fontFamilyFallback: const ['Roboto']);
   }
 
   static ThemeData dark() {
@@ -82,7 +82,11 @@ class PanelPopTheme {
 
     final baseText = GoogleFonts.plusJakartaSansTextTheme(
       ThemeData.dark().textTheme,
-    ).apply(bodyColor: darkText, displayColor: darkText);
+    ).apply(
+      bodyColor: darkText,
+      displayColor: darkText,
+      fontFamilyFallback: const ['Roboto'],
+    );
 
     return ThemeData(
       useMaterial3: true,
@@ -152,7 +156,11 @@ class PanelPopTheme {
 
     final baseText = GoogleFonts.plusJakartaSansTextTheme(
       ThemeData.light().textTheme,
-    ).apply(bodyColor: lightText, displayColor: lightText);
+    ).apply(
+      bodyColor: lightText,
+      displayColor: lightText,
+      fontFamilyFallback: const ['Roboto'],
+    );
 
     return ThemeData(
       useMaterial3: true,

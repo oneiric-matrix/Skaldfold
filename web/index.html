@@ -173,9 +173,100 @@
         return new Promise(function (resolve, reject) {
           var tx = db.transaction('archives', 'readonly');
           var req = tx.objectStore('archives').get(key);
-          req.onsuccess = function () { db.close(); resolve(req.result || null); };
+          req.onsuccess = function () {
+            db.close();
+            var val = req.result || null;
+            if (val && typeof Blob !== 'undefined' && val instanceof Blob) {
+              val.arrayBuffer().then(
+                function (buf) { resolve(new Uint8Array(buf)); },
+                reject
+              );
+            } else {
+              resolve(val);
+            }
+          };
           req.onerror = function (e) { db.close(); reject(e.target.error); };
         });
+      },
+      getSlice: async function (key, maxBytes) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readonly');
+          var req = tx.objectStore('archives').get(key);
+          req.onsuccess = function () {
+            db.close();
+            var val = req.result || null;
+            if (!val) { resolve(null); return; }
+            if (typeof Blob !== 'undefined' && val instanceof Blob) {
+              val.slice(0, maxBytes).arrayBuffer().then(
+                function (buf) { resolve(new Uint8Array(buf)); },
+                reject
+              );
+            } else if (val.subarray) {
+              resolve(val.subarray(0, Math.min(val.length, maxBytes)));
+            } else {
+              resolve(null);
+            }
+          };
+          req.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      },
+      has: async function (key) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readonly');
+          var req = tx.objectStore('archives').count(key);
+          req.onsuccess = function () { db.close(); resolve((req.result || 0) > 0); };
+          req.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      },
+      downloadToIdb: async function (key, url, token, onProgress) {
+        var res = await fetch(url, {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        if (!res.ok) {
+          try { if (res.body && res.body.cancel) await res.body.cancel(); } catch (_) {}
+          return { ok: false, status: res.status, size: 0 };
+        }
+        var total = parseInt(res.headers.get('content-length') || '0', 10) || 0;
+        var blob;
+        if (res.body && res.body.getReader) {
+          var reader = res.body.getReader();
+          var chunks = [];
+          var received = 0;
+          var lastBucket = -1;
+          var lastTs = 0;
+          while (true) {
+            var part = await reader.read();
+            if (part.done) break;
+            if (part.value) {
+              chunks.push(part.value);
+              received += part.value.byteLength;
+              if (total > 0 && typeof onProgress === 'function') {
+                var frac = Math.min(1, received / total);
+                var bucket = Math.floor(frac * 20);
+                var now = Date.now();
+                if (bucket !== lastBucket && (now - lastTs >= 250 || bucket === 20)) {
+                  lastBucket = bucket;
+                  lastTs = now;
+                  try { onProgress(frac); } catch (_) {}
+                }
+              }
+            }
+          }
+          blob = new Blob(chunks, { type: 'application/octet-stream' });
+          chunks = null;
+        } else {
+          blob = await res.blob();
+        }
+        var db = await this._open();
+        await new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readwrite');
+          tx.objectStore('archives').put(blob, key);
+          tx.oncomplete = function () { db.close(); resolve(); };
+          tx.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+        return { ok: true, status: res.status, size: blob.size };
       },
       del: async function (key) {
         var db = await this._open();

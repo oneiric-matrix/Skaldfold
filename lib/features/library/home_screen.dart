@@ -11,6 +11,7 @@ import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
     if (dart.library.js_interop) 'package:skaldfold/core/cloud/web_comic_store_web.dart'
     as web_store;
+import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
@@ -147,8 +148,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await _handleRescan(silent: true);
   }
 
-  /// Automatically reconciles linked folders and resumes scanning any comics
-  /// whose `scanCompleted` flag is still `false` once per session when online.
+  /// Automatically resumes scanning once per session on app reopen when online.
+  /// If all added items already have `scanCompleted == true`, first compares
+  /// the added comic count against the total comic count across all folders
+  /// and sub-folders; only triggers a rescan when folders contain more comics.
   Future<void> _maybeAutoResumeScan() async {
     if (_didAutoResumeThisSession ||
         !mounted ||
@@ -164,14 +167,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (session?.isGoogleLinked != true) {
       return;
     }
-    final sources = await ref
-        .read(appDatabaseProvider)
-        .select(ref.read(appDatabaseProvider).comicSources)
-        .get();
-    if (sources.isEmpty || !mounted || _rescanning) {
+    final db = ref.read(appDatabaseProvider);
+    final sources = await db.select(db.comicSources).get();
+    if (sources.isEmpty || !mounted || !conn.isBrowserOnline() || _rescanning) {
       return;
     }
-    await _handleRescan();
+
+    final comics = await db.select(db.comics).get();
+    final hasPending = comics.any((c) => !c.scanCompleted && !c.isMissing);
+    if (hasPending) {
+      await _handleRescan(silent: true);
+      return;
+    }
+
+    // All added items are marked scanCompleted: only rescan if the linked
+    // folders & sub-folders contain more comics than currently added.
+    final driveSources =
+        sources.where((s) => s.kind == SourceKind.googleDrive).toList();
+    if (driveSources.isEmpty) {
+      return;
+    }
+    final driveSourceIds = driveSources.map((s) => s.id).toSet();
+    final addedDriveCount =
+        comics.where((c) => driveSourceIds.contains(c.sourceId)).length;
+
+    final driveClient = GoogleDriveFolderClient(
+      accessTokenProvider: () => ref
+          .read(authControllerProvider.notifier)
+          .requireGoogleAccessToken(),
+      onUnauthorized: () => ref
+          .read(authControllerProvider.notifier)
+          .clearCachedGoogleAccessToken(),
+    );
+    final scanner = FolderScanner(database: db);
+    var folderComicCount = 0;
+    for (final source in driveSources) {
+      if (!conn.isBrowserOnline() || !mounted) {
+        return;
+      }
+      folderComicCount += await scanner.countGoogleDriveComics(
+        source,
+        driveClient,
+        isOnline: conn.isBrowserOnline,
+      );
+    }
+
+    if (folderComicCount > addedDriveCount &&
+        mounted &&
+        conn.isBrowserOnline() &&
+        !_rescanning) {
+      await _handleRescan(silent: true);
+    }
   }
 
   void _toggleSelected(int comicId) {

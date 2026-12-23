@@ -309,6 +309,49 @@ class FolderScanner {
     );
   }
 
+  /// Counts supported `.cbr`/`.cbz` files recursively across [source] and its
+  /// sub-folders without modifying the database.
+  Future<int> countGoogleDriveComics(
+    ComicSource source,
+    CloudFolderClient client, {
+    bool Function()? isOnline,
+  }) async {
+    final online = isOnline ?? () => true;
+    if (!online()) {
+      return 0;
+    }
+    final seenIds = <String>{};
+    final queue = <String>[source.uriOrId];
+    final visitedFolders = <String>{};
+
+    while (queue.isNotEmpty) {
+      if (!online()) {
+        return 0;
+      }
+      final folderId = queue.removeAt(0);
+      if (!visitedFolders.add(folderId)) {
+        continue;
+      }
+      List<CloudEntry> children;
+      try {
+        children = await client.listChildren(folderId);
+      } on Object {
+        if (!online()) {
+          return 0;
+        }
+        continue;
+      }
+      for (final entry in children) {
+        if (entry.isFolder) {
+          queue.add(entry.id);
+        } else if (isSupportedComicFile(entry.name)) {
+          seenIds.add(entry.id);
+        }
+      }
+    }
+    return seenIds.length;
+  }
+
   /// Phase 1 (reconcile): lists every comic across [source] and all its
   /// sub-folders, inserts newly discovered comics as pending scan
   /// (`scanCompleted = false`), leaves existing present comics untouched

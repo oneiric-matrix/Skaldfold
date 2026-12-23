@@ -458,90 +458,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await ref.read(libraryActionsProvider).createReadingList(name);
   }
 
-  void _showQuickAddSheet(Comic comic) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.queue_play_next),
-              title: Text('Add "${comic.title}" to Current Queue'),
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                await ref
-                    .read(libraryActionsProvider)
-                    .addToCurrentQueue(comic.id);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Added "${comic.title}" to queue')),
-                  );
-                }
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.playlist_add),
-              title: const Text('Add to Reading List'),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                _showSelectListDialog(comic);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showSelectListDialog(Comic comic) async {
-    final lists = ref.read(readingListsStreamProvider).valueOrNull ?? const [];
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Add to Reading List'),
-        content: lists.isEmpty
-            ? const Text('No reading lists yet. Create one first.')
-            : SizedBox(
-                width: 300,
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final list in lists)
-                      ListTile(
-                        title: Text(list.name),
-                        onTap: () async {
-                          await ref
-                              .read(libraryActionsProvider)
-                              .addComicToReadingList(
-                                listId: list.id,
-                                comicId: comic.id,
-                              );
-                          if (dialogContext.mounted) {
-                            Navigator.pop(dialogContext);
-                          }
-                        },
-                      ),
-                  ],
-                ),
-              ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.pop(dialogContext);
-              await _showCreateListDialog();
-            },
-            child: const Text('New List'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final comicsAsync = ref.watch(comicsStreamProvider);
@@ -564,6 +480,115 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
     final reading =
         comics.where((c) => c.currentPage > 0 && !c.isMissing).toList();
+    final currentlyDownloading = comics
+        .where(
+          (c) =>
+              downloadingIds.contains(c.id) ||
+              queuedDownloadIds.contains(c.id),
+        )
+        .toList();
+    final downloaded = comics
+        .where(
+          (c) =>
+              cachedIds.contains(c.id) &&
+              !downloadingIds.contains(c.id) &&
+              !queuedDownloadIds.contains(c.id),
+        )
+        .toList();
+    final currentlyScanning = _isOnline
+        ? comics.where((c) => scanningIds.contains(c.id)).toList()
+        : const <Comic>[];
+    final toBeScanned = comics
+        .where(
+          (c) =>
+              !c.scanCompleted &&
+              !c.isMissing &&
+              !(_isOnline && scanningIds.contains(c.id)),
+        )
+        .toList();
+    final activeItems = comics
+        .where((c) => c.scanCompleted || c.isMissing)
+        .toList();
+
+    Widget buildSectionHeader(
+      String title, {
+      String? countLabel,
+      Widget? trailing,
+    }) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            title,
+            style: PanelPopTheme.display(isTablet ? 28 : 23),
+          ),
+          if (trailing != null)
+            trailing
+          else if (countLabel != null)
+            Text(
+              countLabel,
+              style: PanelPopTheme.mono(11, color: muted),
+            ),
+        ],
+      );
+    }
+
+    Widget buildComicCard(Comic comic) {
+      final isSelected = _selectedIds.contains(comic.id);
+      return ComicCard(
+        title: comic.title,
+        progress: comicProgress(comic),
+        isMissing: comic.isMissing,
+        isSelected: isSelected,
+        isDownloading: downloadingIds.contains(comic.id),
+        downloadProgress: downloadProgressMap[comic.id],
+        isScanning: _isOnline && scanningIds.contains(comic.id),
+        isDownloadQueued: queuedDownloadIds.contains(comic.id),
+        isDownloaded: cachedIds.contains(comic.id),
+        coverWidget: buildCoverWidget(comic),
+        onTap: () async {
+          if (_selectedIds.isNotEmpty) {
+            _toggleSelected(comic.id);
+          } else if (_queueSelectMode) {
+            await ref
+                .read(libraryActionsProvider)
+                .addToCurrentQueue(comic.id);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 1),
+                  content: Text(
+                    'Queued "${comic.title}" — downloading...',
+                  ),
+                ),
+              );
+              downloadComicsOffline(context, ref, [comic]);
+            }
+          } else {
+            context.push('/comic/${comic.id}');
+          }
+        },
+        onLongPress: () => _toggleSelected(comic.id),
+      );
+    }
+
+    Widget buildHorizontalCarousel(List<Comic> items) {
+      return SizedBox(
+        height: isTablet ? 280 : 240,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 12),
+          itemBuilder: (context, index) {
+            return SizedBox(
+              width: isTablet ? 175 : 155,
+              child: buildComicCard(items[index]),
+            );
+          },
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: _selectedIds.isNotEmpty
@@ -681,45 +706,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       body: ListView(
         padding: EdgeInsets.all(isTablet ? 24 : 16),
         children: [
+          // 1. Currently Reading
           if (reading.isNotEmpty) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'CURRENTLY READING',
-                  style: PanelPopTheme.display(isTablet ? 30 : 25),
-                ),
-                Text(
-                  '${reading.length} ACTIVE',
-                  style: PanelPopTheme.mono(11, color: muted),
-                ),
-              ],
+            buildSectionHeader(
+              'CURRENTLY READING',
+              countLabel: '${reading.length} ACTIVE',
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              height: isTablet ? 280 : 240,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: reading.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 12),
-                itemBuilder: (context, index) {
-                  final comic = reading[index];
-                  return SizedBox(
-                    width: isTablet ? 175 : 155,
-                    child: ComicCard(
-                      title: comic.title,
-                      progress: comicProgress(comic),
-                      isMissing: comic.isMissing,
-                      coverWidget: buildCoverWidget(comic),
-                      onTap: () => context.push('/comic/${comic.id}'),
-                      onLongPress: () => _showQuickAddSheet(comic),
-                    ),
-                  );
-                },
-              ),
-            ),
+            buildHorizontalCarousel(reading),
             const SizedBox(height: 24),
           ],
+
+          // 2. Currently Downloading
+          if (currentlyDownloading.isNotEmpty) ...[
+            buildSectionHeader(
+              'CURRENTLY DOWNLOADING',
+              countLabel: '${currentlyDownloading.length} ITEMS',
+            ),
+            const SizedBox(height: 12),
+            buildHorizontalCarousel(currentlyDownloading),
+            const SizedBox(height: 24),
+          ],
+
+          // 3. Downloaded
+          if (downloaded.isNotEmpty) ...[
+            buildSectionHeader(
+              'DOWNLOADED',
+              countLabel: '${downloaded.length} OFFLINE',
+            ),
+            const SizedBox(height: 12),
+            buildHorizontalCarousel(downloaded),
+            const SizedBox(height: 24),
+          ],
+
+          // 4. Active Items
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -728,8 +748,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'LIBRARY',
-                    style: PanelPopTheme.display(isTablet ? 30 : 25),
+                    'ACTIVE ITEMS',
+                    style: PanelPopTheme.display(isTablet ? 28 : 23),
                   ),
                   Text(
                     'Hold comic to queue',
@@ -807,6 +827,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ),
             )
+          else if (activeItems.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Comics are being scanned — finished items will appear here.',
+                  style: TextStyle(fontSize: 13, color: muted),
+                ),
+              ),
+            )
           else
             GridView.builder(
               shrinkWrap: true,
@@ -817,54 +847,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 mainAxisSpacing: 14,
                 childAspectRatio: 0.62,
               ),
-              itemCount: comics.length,
-              itemBuilder: (context, index) {
-                final comic = comics[index];
-                final isSelected = _selectedIds.contains(comic.id);
-                return ComicCard(
-                  title: comic.title,
-                  progress: comicProgress(comic),
-                  isMissing: comic.isMissing,
-                  isSelected: isSelected,
-                  isDownloading: downloadingIds.contains(comic.id),
-                  downloadProgress: downloadProgressMap[comic.id],
-                  isScanning: _isOnline && scanningIds.contains(comic.id),
-                  isDownloadQueued: queuedDownloadIds.contains(comic.id),
-                  isDownloaded: cachedIds.contains(comic.id),
-                  coverWidget: buildCoverWidget(comic),
-                  onTap: () async {
-                    if (_selectedIds.isNotEmpty) {
-                      _toggleSelected(comic.id);
-                    } else if (_queueSelectMode) {
-                      await ref
-                          .read(libraryActionsProvider)
-                          .addToCurrentQueue(comic.id);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            duration: const Duration(seconds: 1),
-                            content: Text(
-                              'Queued "${comic.title}" — downloading...',
-                            ),
-                          ),
-                        );
-                        downloadComicsOffline(context, ref, [comic]);
-                      }
-                    } else {
-                      context.push('/comic/${comic.id}');
-                    }
-                  },
-                  onLongPress: () => _toggleSelected(comic.id),
-                );
-              },
+              itemCount: activeItems.length,
+              itemBuilder: (context, index) =>
+                  buildComicCard(activeItems[index]),
             ),
           const SizedBox(height: 24),
+
+          // 5. Reading Lists
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 'READING LISTS',
-                style: PanelPopTheme.display(isTablet ? 30 : 25),
+                style: PanelPopTheme.display(isTablet ? 28 : 23),
               ),
               InkWell(
                 onTap: _showCreateListDialog,
@@ -922,6 +917,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 10),
             ],
+
+          // 6. Currently Scanning
+          if (currentlyScanning.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            buildSectionHeader(
+              'CURRENTLY SCANNING',
+              countLabel: '${currentlyScanning.length} ACTIVE',
+            ),
+            const SizedBox(height: 12),
+            buildHorizontalCarousel(currentlyScanning),
+          ],
+
+          // 7. To Be Scanned
+          if (toBeScanned.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            buildSectionHeader(
+              'TO BE SCANNED',
+              countLabel: '${toBeScanned.length} PENDING',
+            ),
+            const SizedBox(height: 12),
+            buildHorizontalCarousel(toBeScanned),
+          ],
         ],
       ),
     );

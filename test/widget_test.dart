@@ -71,7 +71,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('LIBRARY'), findsOneWidget);
+    expect(find.text('ACTIVE ITEMS'), findsOneWidget);
     expect(find.text('Rescan'), findsOneWidget);
     expect(find.text('No comics yet'), findsOneWidget);
     expect(find.text('Queue (0)'), findsOneWidget);

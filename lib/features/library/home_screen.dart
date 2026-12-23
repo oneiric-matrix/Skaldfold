@@ -13,6 +13,7 @@ import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
     as web_store;
 import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
+import 'package:skaldfold/core/sync/app_sync_service.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
 import 'package:skaldfold/core/widgets/connectivity_stub.dart'
@@ -151,6 +152,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (sources.isEmpty || !mounted || !conn.isBrowserOnline() || _rescanning) {
       return;
     }
+    await syncWithGoogleDriveAppData(ref, silent: true);
+    if (!mounted || !conn.isBrowserOnline() || _rescanning) {
+      return;
+    }
     await _handleRescan(silent: true);
   }
 
@@ -185,6 +190,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     final comics = await db.select(db.comics).get();
+    await syncWithGoogleDriveAppData(ref, silent: true);
+    if (!mounted || !conn.isBrowserOnline() || _rescanning) {
+      return;
+    }
     final hasPending = comics.any((c) => !c.scanCompleted && !c.isMissing);
     if (hasPending) {
       await _handleRescan(silent: true);

@@ -35,8 +35,50 @@
       }
     };
     window.skaldfoldUnrar = {
+      _worker: null,
+      _nextId: 1,
+      _pending: {},
       _mod: null,
       _wasm: null,
+      _ensureWorker: function () {
+        if (this._worker || typeof Worker === 'undefined') {
+          return this._worker;
+        }
+        try {
+          var w = new Worker('./unrar/unrar-worker.js', { type: 'module' });
+          var selfRef = this;
+          w.onmessage = function (e) {
+            var msg = e.data;
+            var entry = selfRef._pending[msg.id];
+            if (!entry) return;
+            delete selfRef._pending[msg.id];
+            if (msg.ok) entry.resolve(msg.result);
+            else entry.reject(new Error(msg.error));
+          };
+          w.onerror = function (e) {
+            var keys = Object.keys(selfRef._pending);
+            for (var i = 0; i < keys.length; i++) {
+              selfRef._pending[keys[i]].reject(new Error('Worker error'));
+              delete selfRef._pending[keys[i]];
+            }
+            selfRef._worker = null;
+          };
+          this._worker = w;
+        } catch (err) {
+          this._worker = null;
+        }
+        return this._worker;
+      },
+      _callWorker: function (cmd, bytes, entryName) {
+        var worker = this._ensureWorker();
+        if (!worker) return null;
+        var id = this._nextId++;
+        var selfRef = this;
+        return new Promise(function (resolve, reject) {
+          selfRef._pending[id] = { resolve: resolve, reject: reject };
+          worker.postMessage({ id: id, cmd: cmd, bytes: bytes, entryName: entryName });
+        });
+      },
       _ensureLoaded: async function () {
         if (!this._mod) {
           this._mod = await import('./unrar/node-unrar-js.mjs');
@@ -47,6 +89,8 @@
         }
       },
       listEntries: async function (bytes) {
+        var workerRes = this._callWorker('listEntries', bytes, null);
+        if (workerRes) return workerRes;
         await this._ensureLoaded();
         var data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
         var extractor = await this._mod.createExtractorFromData({
@@ -63,6 +107,8 @@
         return names;
       },
       readEntry: async function (bytes, entryName) {
+        var workerRes = this._callWorker('readEntry', bytes, entryName);
+        if (workerRes) return workerRes;
         await this._ensureLoaded();
         var data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
         var extractor = await this._mod.createExtractorFromData({

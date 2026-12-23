@@ -355,60 +355,133 @@ class FolderScanner {
     }
 
     if (kIsWeb) {
+      // Phase 1: Upsert every comic immediately so all titles & SCAN badges
+      // appear on Home right away instead of trickling in one by one.
+      final queuedEntries = <({CloudEntry entry, int comicId})>[];
+      for (final entry in comicEntries) {
+        final parsedName = parseComicFilename(entry.name);
+        final fallbackTitle = deriveTitleFromFilename(entry.name);
+        final comicId = await database.upsertComicFromScan(
+          sourceId: source.id,
+          relativePathOrId: entry.id,
+          title: fallbackTitle,
+          issueNumber: parsedName.issueNumber,
+          now: timestamp,
+        );
+        queuedEntries.add((entry: entry, comicId: comicId));
+        onScanningChanged?.call(comicId, true);
+      }
+
+      // Phase 2: Run 4x parallel cover extraction (4 MB Range fetch first,
+      // full-file fallback only if needed) and non-blocking metadata lookup.
       var completed = 0;
-      await _runBoundedPool<CloudEntry>(
-        comicEntries,
-        concurrency: 2,
-        worker: (entry) async {
+      await _runBoundedPool<({CloudEntry entry, int comicId})>(
+        queuedEntries,
+        concurrency: 4,
+        worker: (item) async {
+          final entry = item.entry;
+          final comicId = item.comicId;
           final parsedName = parseComicFilename(entry.name);
           final fallbackTitle = deriveTitleFromFilename(entry.name);
           String? author;
-          try {
-            if (metadataLookup != null) {
+
+          Future<void> fetchMetadata() async {
+            if (metadataLookup == null) {
+              return;
+            }
+            try {
               final enriched = await metadataLookup!.lookup(parsedName);
               author = enriched?.author;
+              if (author != null) {
+                await database.upsertComicFromScan(
+                  sourceId: source.id,
+                  relativePathOrId: entry.id,
+                  title: fallbackTitle,
+                  author: author,
+                  issueNumber: parsedName.issueNumber,
+                  now: timestamp,
+                );
+              }
+            } on Object {
+              // Best-effort metadata lookup on Web.
             }
-          } on Object {
-            // Best-effort metadata lookup on Web.
           }
-          // Upsert first so we have a stable comic.id for IndexedDB cover key
-          // and can immediately display the SCAN badge on Home.
-          final comicId = await database.upsertComicFromScan(
-            sourceId: source.id,
-            relativePathOrId: entry.id,
-            title: fallbackTitle,
-            author: author,
-            issueNumber: parsedName.issueNumber,
-            now: timestamp,
-          );
-          onScanningChanged?.call(comicId, true);
-          try {
+
+          Future<void> fetchCover() async {
             final existing = await (database.select(database.comics)
                   ..where((t) => t.id.equals(comicId)))
                 .getSingleOrNull();
             final hasCover =
                 existing?.coverPath != null && existing!.coverPath!.isNotEmpty;
-            if (!hasCover) {
-              Uint8List? bytes = await web_store.readWebArchive(comicId);
-              if ((bytes == null || bytes.isEmpty) &&
-                  client is GoogleDriveFolderClient) {
-                final raw = await client.downloadBytes(entry.id);
-                bytes = Uint8List.fromList(raw);
-              }
-              if (bytes != null && bytes.isNotEmpty) {
-                await extractAndSaveWebCover(
-                  db: database,
-                  sourceId: source.id,
-                  comicId: comicId,
-                  relativePathOrId: entry.id,
-                  fallbackTitle: fallbackTitle,
-                  bytes: bytes,
-                  existingAuthor: author,
-                  existingIssueNumber: parsedName.issueNumber,
-                  now: timestamp,
+            if (hasCover) {
+              return;
+            }
+            Uint8List? bytes = await web_store.readWebArchive(comicId);
+            if (bytes != null && bytes.isNotEmpty) {
+              await extractAndSaveWebCover(
+                db: database,
+                sourceId: source.id,
+                comicId: comicId,
+                relativePathOrId: entry.id,
+                fallbackTitle: fallbackTitle,
+                bytes: bytes,
+                existingAuthor: author ?? existing?.author,
+                existingIssueNumber: parsedName.issueNumber,
+                now: timestamp,
+              );
+              return;
+            }
+            if (client is GoogleDriveFolderClient) {
+              // Optimization #1: Fetch only first 4 MB for fast cover extraction.
+              bool gotCover = false;
+              try {
+                final rangeRaw = await client.downloadRange(
+                  entry.id,
+                  startByte: 0,
+                  endByte: 4 * 1024 * 1024 - 1,
                 );
+                if (rangeRaw.isNotEmpty) {
+                  await extractAndSaveWebCover(
+                    db: database,
+                    sourceId: source.id,
+                    comicId: comicId,
+                    relativePathOrId: entry.id,
+                    fallbackTitle: fallbackTitle,
+                    bytes: Uint8List.fromList(rangeRaw),
+                    existingAuthor: author ?? existing?.author,
+                    existingIssueNumber: parsedName.issueNumber,
+                    now: timestamp,
+                  );
+                  final updated = await (database.select(database.comics)
+                        ..where((t) => t.id.equals(comicId)))
+                      .getSingleOrNull();
+                  gotCover = updated?.coverPath != null &&
+                      updated!.coverPath!.isNotEmpty;
+                }
+              } on Object {
+                gotCover = false;
+              }
+              if (!gotCover) {
+                final fullRaw = await client.downloadBytes(entry.id);
+                if (fullRaw.isNotEmpty) {
+                  await extractAndSaveWebCover(
+                    db: database,
+                    sourceId: source.id,
+                    comicId: comicId,
+                    relativePathOrId: entry.id,
+                    fallbackTitle: fallbackTitle,
+                    bytes: Uint8List.fromList(fullRaw),
+                    existingAuthor: author ?? existing?.author,
+                    existingIssueNumber: parsedName.issueNumber,
+                    now: timestamp,
+                  );
+                }
               }
             }
+          }
+
+          try {
+            await Future.wait([fetchMetadata(), fetchCover()]);
           } on Object {
             // Keep scanning remaining comics even if one cover fails.
           } finally {

@@ -86,10 +86,11 @@ class AuthSession {
       final rawToken = map['googleAccessToken'] as String?;
       final rawExpiry = map['googleAccessTokenExpiresAt'] as String?;
       final nowUtc = DateTime.now().toUtc();
-      final maxValidExpiry = nowUtc.add(kGoogleAccessTokenCacheTtl);
+      // Allow a 5-minute clock-skew buffer while still rejecting legacy 7-day tokens.
+      final maxValidExpiry =
+          nowUtc.add(kGoogleAccessTokenCacheTtl + const Duration(minutes: 5));
       final expiry =
           rawExpiry != null ? DateTime.tryParse(rawExpiry)?.toUtc() : null;
-      // Reject any stale token or legacy >55m TTL stored from an older build.
       final tokenStillValid = rawToken != null &&
           rawToken.isNotEmpty &&
           expiry != null &&

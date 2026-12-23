@@ -215,15 +215,26 @@ class GoogleDriveFolderClient implements CloudFolderClient {
 class GoogleDriveAppDataSyncTransport implements SyncTransport {
   GoogleDriveAppDataSyncTransport({
     required this.accessTokenProvider,
+    this.onUnauthorized,
     http.Client? httpClient,
   }) : _client = httpClient ?? http.Client();
 
   final Future<String> Function() accessTokenProvider;
+  final Future<void> Function()? onUnauthorized;
   final http.Client _client;
 
   Future<Map<String, String>> _authHeaders() async {
     final token = await accessTokenProvider();
     return {'Authorization': 'Bearer $token'};
+  }
+
+  Future<http.Response> _getWithAuthRetry(Uri uri) async {
+    var response = await _client.get(uri, headers: await _authHeaders());
+    if (response.statusCode == 401 && onUnauthorized != null) {
+      await onUnauthorized!();
+      response = await _client.get(uri, headers: await _authHeaders());
+    }
+    return response;
   }
 
   Future<String?> _findSyncFileId() async {
@@ -233,7 +244,7 @@ class GoogleDriveAppDataSyncTransport implements SyncTransport {
       'fields': 'files(id,name)',
       'pageSize': '1',
     });
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _getWithAuthRetry(uri);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw GoogleDriveApiException(response.statusCode, response.body);
     }
@@ -256,7 +267,7 @@ class GoogleDriveAppDataSyncTransport implements SyncTransport {
       '/drive/v3/files/$fileId',
       {'alt': 'media'},
     );
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _getWithAuthRetry(uri);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw GoogleDriveApiException(response.statusCode, response.body);
     }

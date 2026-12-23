@@ -235,6 +235,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             coversDirectory: coversDir,
             tempDirectory: tempDir,
             googleDriveClient: driveClient,
+            onScanningChanged: (comicId, isScanning) {
+              if (!mounted) {
+                return;
+              }
+              ref.read(scanningComicIdsProvider.notifier).update((s) {
+                final next = {...s};
+                if (isScanning) {
+                  next.add(comicId);
+                } else {
+                  next.remove(comicId);
+                }
+                return next;
+              });
+            },
           );
       if (mounted) {
         final detail = result.errors.isNotEmpty

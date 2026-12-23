@@ -230,6 +230,7 @@ class LibraryActions {
     Directory? tempDirectory,
     CloudFolderClient? googleDriveClient,
     ScanProgressCallback? onProgress,
+    void Function(int comicId, bool isScanning)? onScanningChanged,
   }) async {
     final scanner = FolderScanner(
       database: db,
@@ -263,6 +264,7 @@ class LibraryActions {
           source,
           googleDriveClient,
           onProgress: onProgress,
+          onScanningChanged: onScanningChanged,
         );
         added += res.addedOrUpdatedCount;
         missing += res.markedMissingCount;

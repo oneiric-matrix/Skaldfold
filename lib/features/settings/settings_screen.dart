@@ -424,6 +424,17 @@ class SettingsScreen extends ConsumerWidget {
           coversDirectory: coversDir,
           tempDirectory: tempDir,
           googleDriveClient: driveClient,
+          onScanningChanged: (comicId, isScanning) {
+            ref.read(scanningComicIdsProvider.notifier).update((s) {
+              final next = {...s};
+              if (isScanning) {
+                next.add(comicId);
+              } else {
+                next.remove(comicId);
+              }
+              return next;
+            });
+          },
         );
     if (context.mounted) {
       final detail = res.errors.isNotEmpty

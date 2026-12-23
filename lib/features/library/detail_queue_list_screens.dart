@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:skaldfold/core/archive/web_cover_helper.dart';
 import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/cloud/google_drive_client.dart';
@@ -21,7 +22,12 @@ import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
 import 'package:skaldfold/features/library/home_screen.dart';
 
-/// Downloads one or more Google Drive comics into the local offline cache.
+bool _isDownloadQueueRunning = false;
+final List<Comic> _pendingDownloadQueue = [];
+
+/// Downloads one or more Google Drive comics strictly sequentially (FIFO) into
+/// the local offline cache, extracting first-page covers on Web so covers
+/// reflect live across every screen immediately when each download completes.
 Future<void> downloadComicsOffline(
   BuildContext context,
   WidgetRef ref,
@@ -33,142 +39,129 @@ Future<void> downloadComicsOffline(
   final db = ref.read(appDatabaseProvider);
   final existingCached = await db.select(db.cachedFiles).get();
   final cachedIds = existingCached.map((e) => e.comicId).toSet();
-  final uncachedComics =
-      comics.where((c) => !cachedIds.contains(c.id)).toList();
-  if (uncachedComics.isEmpty) {
+  final activeIds = ref.read(downloadingComicIdsProvider);
+  final queuedIds = _pendingDownloadQueue.map((c) => c.id).toSet();
+
+  final toAdd = comics
+      .where(
+        (c) =>
+            !cachedIds.contains(c.id) &&
+            !activeIds.contains(c.id) &&
+            !queuedIds.contains(c.id),
+      )
+      .toList();
+
+  if (toAdd.isEmpty) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Already downloaded for offline reading.'),
+          content: Text('Already downloaded or queued for download.'),
         ),
       );
     }
     return;
   }
-  comics = uncachedComics;
 
-  if (kIsWeb) {
+  _pendingDownloadQueue.addAll(toAdd);
+  ref.read(queuedDownloadIdsProvider.notifier).state =
+      _pendingDownloadQueue.map((c) => c.id).toList();
+
+  if (_isDownloadQueueRunning) {
+    return;
+  }
+  _isDownloadQueueRunning = true;
+
+  try {
     final sources = await db.select(db.comicSources).get();
     final sourceById = {for (final s in sources) s.id: s};
-    final driveComics = comics
-        .where((c) => sourceById[c.sourceId]?.kind == SourceKind.googleDrive)
-        .toList();
-    if (driveComics.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No Google Drive comics to download.')),
-        );
+
+    while (_pendingDownloadQueue.isNotEmpty) {
+      final comic = _pendingDownloadQueue.removeAt(0);
+      ref.read(queuedDownloadIdsProvider.notifier).state =
+          _pendingDownloadQueue.map((c) => c.id).toList();
+
+      if (sourceById[comic.sourceId]?.kind != SourceKind.googleDrive) {
+        continue;
       }
-      return;
-    }
-    final token = await ref
-        .read(authControllerProvider.notifier)
-        .requireGoogleAccessToken();
-    var ok = 0;
-    var failed = 0;
-    final now = DateTime.now().toUtc();
-    for (final comic in driveComics) {
+
       ref.read(downloadingComicIdsProvider.notifier).update(
             (s) => {...s, comic.id},
           );
       try {
-        final uri = Uri.https(
-          'www.googleapis.com',
-          '/drive/v3/files/${comic.relativePathOrId}',
-          {'alt': 'media', 'supportsAllDrives': 'true'},
-        );
-        final response = await http.get(
-          uri,
-          headers: {'Authorization': 'Bearer $token'},
-        );
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          failed++;
-          continue;
-        }
-        await web_store.saveWebArchive(comic.id, response.bodyBytes);
-        await db.into(db.cachedFiles).insertOnConflictUpdate(
-              CachedFilesCompanion.insert(
-                comicId: Value(comic.id),
-                localPath: 'idb://comic_${comic.id}',
-                sizeBytes: response.bodyBytes.length,
-                lastOpenedAt: Value(now),
-              ),
+        if (kIsWeb) {
+          final token = await ref
+              .read(authControllerProvider.notifier)
+              .requireGoogleAccessToken();
+          final uri = Uri.https(
+            'www.googleapis.com',
+            '/drive/v3/files/${comic.relativePathOrId}',
+            {'alt': 'media', 'supportsAllDrives': 'true'},
+          );
+          final response = await http.get(
+            uri,
+            headers: {'Authorization': 'Bearer $token'},
+          );
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            continue;
+          }
+          final bytes = response.bodyBytes;
+          await web_store.saveWebArchive(comic.id, bytes);
+          await db.into(db.cachedFiles).insertOnConflictUpdate(
+                CachedFilesCompanion.insert(
+                  comicId: Value(comic.id),
+                  localPath: 'idb://comic_${comic.id}',
+                  sizeBytes: bytes.length,
+                  lastOpenedAt: Value(DateTime.now().toUtc()),
+                ),
+              );
+          // Extract cover & metadata immediately so Home/Detail/Queue update live.
+          try {
+            await extractAndSaveWebCover(
+              db: db,
+              sourceId: comic.sourceId,
+              comicId: comic.id,
+              relativePathOrId: comic.relativePathOrId,
+              fallbackTitle: comic.title,
+              bytes: bytes,
+              existingAuthor: comic.author,
+              existingSeries: comic.series,
+              existingIssueNumber: comic.issueNumber,
             );
-        ok++;
+          } on Object {
+            // Keep cached archive even if cover extraction fails.
+          }
+        } else {
+          final docs = await getApplicationDocumentsDirectory();
+          final cacheManager = LruCacheManager(
+            database: db,
+            cacheDirectory: Directory(p.join(docs.path, 'cache')),
+          );
+          final client = GoogleDriveFolderClient(
+            accessTokenProvider: () => ref
+                .read(authControllerProvider.notifier)
+                .requireGoogleAccessToken(),
+          );
+          final ext = p.extension(comic.title).isNotEmpty
+              ? p.extension(comic.title)
+              : '.cbr';
+          await cacheManager.fetchOrGetCached(
+            comicId: comic.id,
+            remoteFileId: comic.relativePathOrId,
+            fileExtension: ext,
+            client: client,
+          );
+        }
       } on Object {
-        failed++;
+        // Continue draining remaining queued downloads.
       } finally {
         ref.read(downloadingComicIdsProvider.notifier).update(
               (s) => {...s}..remove(comic.id),
             );
       }
     }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Saved $ok of ${driveComics.length} comic(s) to browser offline storage'
-            '${failed > 0 ? ' ($failed failed)' : ''}.',
-          ),
-        ),
-      );
-    }
-    return;
-  }
-  final sources = await db.select(db.comicSources).get();
-  final sourceById = {for (final s in sources) s.id: s};
-
-  final driveComics = comics
-      .where((c) => sourceById[c.sourceId]?.kind == SourceKind.googleDrive)
-      .toList();
-  if (driveComics.isEmpty) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('All selected comics are already stored locally.'),
-        ),
-      );
-    }
-    return;
-  }
-
-  final docs = await getApplicationDocumentsDirectory();
-  final cacheManager = LruCacheManager(
-    database: db,
-    cacheDirectory: Directory(p.join(docs.path, 'cache')),
-  );
-  final client = GoogleDriveFolderClient(
-    accessTokenProvider: () =>
-        ref.read(authControllerProvider.notifier).requireGoogleAccessToken(),
-  );
-
-  var ok = 0;
-  var failed = 0;
-  for (final comic in driveComics) {
-    try {
-      final ext = p.extension(comic.title).isNotEmpty
-          ? p.extension(comic.title)
-          : '.cbr';
-      await cacheManager.fetchOrGetCached(
-        comicId: comic.id,
-        remoteFileId: comic.relativePathOrId,
-        fileExtension: ext,
-        client: client,
-      );
-      ok++;
-    } on Object {
-      failed++;
-    }
-  }
-  if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Downloaded $ok of ${driveComics.length} comic(s) for offline reading'
-          '${failed > 0 ? ' ($failed failed)' : ''}.',
-        ),
-      ),
-    );
+  } finally {
+    _isDownloadQueueRunning = false;
+    ref.read(queuedDownloadIdsProvider.notifier).state = const [];
   }
 }
 

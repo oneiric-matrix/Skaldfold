@@ -139,6 +139,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (session?.isGoogleLinked != true) {
       return;
     }
+    // Never trigger an interactive Google OAuth popup automatically on Web
+    // without a user gesture (causes reload/crash loops in iPadOS Safari).
+    if (kIsWeb && !session!.hasValidCachedGoogleToken) {
+      return;
+    }
     final sources = await ref
         .read(appDatabaseProvider)
         .select(ref.read(appDatabaseProvider).comicSources)
@@ -166,6 +171,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     final session = ref.read(authControllerProvider);
     if (session?.isGoogleLinked != true) {
+      return;
+    }
+    // Never trigger an interactive Google OAuth popup automatically on Web
+    // without a user gesture (causes reload/crash loops in iPadOS Safari).
+    if (kIsWeb && !session!.hasValidCachedGoogleToken) {
       return;
     }
     final db = ref.read(appDatabaseProvider);
@@ -381,6 +391,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return;
       }
       final session = ref.read(authControllerProvider);
+      if (silent && kIsWeb && session?.hasValidCachedGoogleToken != true) {
+        return;
+      }
       final driveClient = session?.isGoogleLinked == true
           ? GoogleDriveFolderClient(
               accessTokenProvider: () => ref

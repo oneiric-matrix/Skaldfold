@@ -1,7 +1,7 @@
 {
     "name": "Skaldfold",
     "short_name": "Skaldfold",
-    "start_url": ".",
+    "start_url": "./index.html",
     "display": "standalone",
     "background_color": "#0C1324",
     "theme_color": "#0C1324",

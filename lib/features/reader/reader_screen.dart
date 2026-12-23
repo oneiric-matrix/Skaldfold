@@ -61,6 +61,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   late int _effectivePageCount;
   String? _loadError;
   String? _statusMessage;
+  int? _activeReaderComicId;
+  StateController<int?>? _activeReaderNotifier;
 
   @override
   void initState() {
@@ -73,7 +75,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     );
     _pageController = PageController(initialPage: _currentPage);
     _zoomController.addListener(_onZoomChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadComicArchive());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final numericId = int.tryParse(widget.comicId);
+      if (numericId != null) {
+        _activeReaderComicId = numericId;
+        _activeReaderNotifier =
+            ref.read(activeReaderComicIdProvider.notifier);
+        _activeReaderNotifier!.state = numericId;
+      }
+      _loadComicArchive();
+    });
   }
 
   Future<void> _loadComicArchive() async {
@@ -365,6 +379,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   @override
   void dispose() {
+    if (_activeReaderNotifier != null &&
+        _activeReaderNotifier!.state == _activeReaderComicId) {
+      _activeReaderNotifier!.state = null;
+    }
     _zoomController.removeListener(_onZoomChanged);
     _zoomController.dispose();
     _pageController.dispose();

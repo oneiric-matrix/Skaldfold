@@ -326,7 +326,17 @@ class FolderScanner {
     ComicSource source,
     CloudFolderClient client, {
     DateTime? now,
+    bool Function()? isOnline,
   }) async {
+    final online = isOnline ?? () => true;
+    if (!online()) {
+      return (
+        addedCount: 0,
+        markedMissingCount: 0,
+        errors: const <String>[],
+        entryNamesById: const <String, String>{},
+      );
+    }
     final timestamp = now ?? DateTime.now().toUtc();
     final seenIds = <String>{};
     final errors = <String>[];
@@ -337,6 +347,14 @@ class FolderScanner {
     final visitedFolders = <String>{};
 
     while (queue.isNotEmpty) {
+      if (!online()) {
+        return (
+          addedCount: 0,
+          markedMissingCount: 0,
+          errors: const <String>[],
+          entryNamesById: const <String, String>{},
+        );
+      }
       final folderId = queue.removeAt(0);
       if (!visitedFolders.add(folderId)) {
         continue;
@@ -346,6 +364,14 @@ class FolderScanner {
       try {
         children = await client.listChildren(folderId);
       } on Object catch (e) {
+        if (!online()) {
+          return (
+            addedCount: 0,
+            markedMissingCount: 0,
+            errors: const <String>[],
+            entryNamesById: const <String, String>{},
+          );
+        }
         errors.add('Drive folder $folderId: $e');
         continue;
       }
@@ -362,6 +388,15 @@ class FolderScanner {
       }
     }
 
+    if (!online()) {
+      return (
+        addedCount: 0,
+        markedMissingCount: 0,
+        errors: const <String>[],
+        entryNamesById: const <String, String>{},
+      );
+    }
+
     final existingRows = await (database.select(database.comics)
           ..where((t) => t.sourceId.equals(source.id)))
         .get();
@@ -371,6 +406,14 @@ class FolderScanner {
 
     var addedCount = 0;
     for (final entry in comicEntries) {
+      if (!online()) {
+        return (
+          addedCount: addedCount,
+          markedMissingCount: 0,
+          errors: const <String>[],
+          entryNamesById: entryNamesById,
+        );
+      }
       final existing = existingByKey[entry.id];
       if (existing == null) {
         final parsedName = parseComicFilename(entry.name);
@@ -396,6 +439,15 @@ class FolderScanner {
           ),
         );
       }
+    }
+
+    if (!online()) {
+      return (
+        addedCount: addedCount,
+        markedMissingCount: 0,
+        errors: const <String>[],
+        entryNamesById: entryNamesById,
+      );
     }
 
     final markedMissing = errors.isNotEmpty && seenIds.isEmpty
@@ -432,7 +484,15 @@ class FolderScanner {
     DateTime? now,
     ScanProgressCallback? onProgress,
     void Function(int comicId, bool isScanning)? onScanningChanged,
+    bool Function()? isOnline,
+    bool Function(int comicId)? shouldSkipComic,
   }) async {
+    final online = isOnline ?? () => true;
+    final skip = shouldSkipComic ?? (_) => false;
+    final errors = <String>[];
+    if (!online()) {
+      return (scannedCount: 0, errors: errors);
+    }
     final timestamp = now ?? DateTime.now().toUtc();
     final pending = await (database.select(database.comics)
           ..where(
@@ -444,7 +504,6 @@ class FolderScanner {
           ..orderBy([(t) => OrderingTerm.asc(t.id)]))
         .get();
 
-    final errors = <String>[];
     if (pending.isEmpty) {
       return (scannedCount: 0, errors: errors);
     }
@@ -452,7 +511,13 @@ class FolderScanner {
     if (kIsWeb) {
       var completed = 0;
       for (final comic in pending) {
+        if (!online()) {
+          break;
+        }
         final comicId = comic.id;
+        if (skip(comicId)) {
+          continue;
+        }
         final displayName =
             entryNamesById[comic.relativePathOrId] ?? comic.title;
         final parsedName = parseComicFilename(displayName);
@@ -466,6 +531,9 @@ class FolderScanner {
 
           if (!hasCover) {
             final cachedBytes = await web_store.readWebArchive(comicId);
+            if (!online() || skip(comicId)) {
+              continue;
+            }
             if (cachedBytes != null && cachedBytes.isNotEmpty) {
               await extractAndSaveWebCover(
                 db: database,
@@ -486,6 +554,9 @@ class FolderScanner {
                   startByte: 0,
                   endByte: 4 * 1024 * 1024 - 1,
                 );
+                if (!online() || skip(comicId)) {
+                  continue;
+                }
                 if (rangeRaw.isNotEmpty) {
                   await extractAndSaveWebCover(
                     db: database,
@@ -508,9 +579,12 @@ class FolderScanner {
               } on Object {
                 gotCover = false;
               }
-              if (!gotCover) {
+              if (!gotCover && online() && !skip(comicId)) {
                 final fullRaw =
                     await client.downloadBytes(comic.relativePathOrId);
+                if (!online() || skip(comicId)) {
+                  continue;
+                }
                 if (fullRaw.isNotEmpty) {
                   await extractAndSaveWebCover(
                     db: database,
@@ -529,6 +603,10 @@ class FolderScanner {
             }
           }
 
+          if (!online() || skip(comicId)) {
+            continue;
+          }
+
           final current = await (database.select(database.comics)
                 ..where((t) => t.id.equals(comicId)))
               .getSingleOrNull();
@@ -536,6 +614,9 @@ class FolderScanner {
           if (author == null && metadataLookup != null) {
             try {
               final enriched = await metadataLookup!.lookup(parsedName);
+              if (!online() || skip(comicId)) {
+                continue;
+              }
               if (enriched?.author != null) {
                 await database.upsertComicFromScan(
                   sourceId: source.id,
@@ -552,12 +633,16 @@ class FolderScanner {
             }
           }
         } on Object catch (e) {
-          errors.add('$displayName: $e');
+          if (online()) {
+            errors.add('$displayName: $e');
+          }
         } finally {
-          await database.markComicScanCompleted(comicId, now: timestamp);
+          if (online() && !skip(comicId)) {
+            await database.markComicScanCompleted(comicId, now: timestamp);
+            completed++;
+            onProgress?.call(completed, pending.length, fallbackTitle);
+          }
           onScanningChanged?.call(comicId, false);
-          completed++;
-          onProgress?.call(completed, pending.length, fallbackTitle);
         }
       }
       return (scannedCount: completed, errors: errors);
@@ -567,6 +652,12 @@ class FolderScanner {
 
       var completed = 0;
       for (final comic in pending) {
+        if (!online()) {
+          break;
+        }
+        if (skip(comic.id)) {
+          continue;
+        }
         final displayName =
             entryNamesById[comic.relativePathOrId] ?? '${comic.title}.cbr';
         final ext = p.extension(displayName).toLowerCase();
@@ -579,6 +670,9 @@ class FolderScanner {
         onScanningChanged?.call(comic.id, true);
         try {
           await client.downloadFile(comic.relativePathOrId, tempFile);
+          if (!online() || skip(comic.id)) {
+            continue;
+          }
           await _indexArchiveFile(
             sourceId: source.id,
             relativeKey: comic.relativePathOrId,
@@ -586,9 +680,15 @@ class FolderScanner {
             displayName: displayName,
             timestamp: timestamp,
           );
+          completed++;
+          onProgress?.call(completed, pending.length, comic.title);
         } on Object catch (e) {
-          errors.add('$displayName: $e');
-          await database.markComicScanCompleted(comic.id, now: timestamp);
+          if (online()) {
+            errors.add('$displayName: $e');
+            await database.markComicScanCompleted(comic.id, now: timestamp);
+            completed++;
+            onProgress?.call(completed, pending.length, comic.title);
+          }
         } finally {
           if (await tempFile.exists()) {
             try {
@@ -598,8 +698,6 @@ class FolderScanner {
             }
           }
           onScanningChanged?.call(comic.id, false);
-          completed++;
-          onProgress?.call(completed, pending.length, comic.title);
         }
       }
       return (scannedCount: completed, errors: errors);

@@ -289,4 +289,84 @@ void main() {
         .getSingle();
     expect(scannedNew.scanCompleted, isTrue);
   });
+
+  test(
+      'scanning stops with zero changes when offline and skips active reader comic',
+      () async {
+    final driveSourceId = await db.into(db.comicSources).insert(
+          ComicSourcesCompanion.insert(
+            name: 'Drive Offline',
+            kind: SourceKind.googleDrive,
+            uriOrId: 'offline-root',
+          ),
+        );
+    final driveSource = await (db.select(db.comicSources)
+          ..where((t) => t.id.equals(driveSourceId)))
+        .getSingle();
+
+    final fakeDrive = _FakeDriveClient({
+      'offline-root': [
+        const CloudEntry(id: 'c1', name: 'comic_1.cbz', isFolder: false),
+        const CloudEntry(id: 'c2', name: 'comic_2.cbz', isFolder: false),
+      ],
+    });
+    final scanner = FolderScanner(database: db);
+
+    // Offline reconcile makes zero DB changes.
+    final offlineRec = await scanner.reconcileGoogleDriveSource(
+      driveSource,
+      fakeDrive,
+      isOnline: () => false,
+    );
+    expect(offlineRec.addedCount, 0);
+    expect(offlineRec.markedMissingCount, 0);
+    expect(
+      await (db.select(db.comics)..where((t) => t.sourceId.equals(driveSourceId)))
+          .get(),
+      isEmpty,
+    );
+
+    // Online reconcile adds both pending comics.
+    await scanner.reconcileGoogleDriveSource(
+      driveSource,
+      fakeDrive,
+      isOnline: () => true,
+    );
+    final rows = await (db.select(db.comics)
+          ..where((t) => t.sourceId.equals(driveSourceId)))
+        .get();
+    expect(rows.length, 2);
+    final openReaderId = rows.first.id;
+    final otherId = rows.last.id;
+
+    // Pending scan skips the comic currently open in Reader.
+    final skipRes = await scanner.scanPendingGoogleDriveComics(
+      driveSource,
+      fakeDrive,
+      isOnline: () => true,
+      shouldSkipComic: (id) => id == openReaderId,
+    );
+    expect(skipRes.scannedCount, 1);
+
+    final openRow = await (db.select(db.comics)
+          ..where((t) => t.id.equals(openReaderId)))
+        .getSingle();
+    final otherRow = await (db.select(db.comics)
+          ..where((t) => t.id.equals(otherId)))
+        .getSingle();
+    expect(openRow.scanCompleted, isFalse);
+    expect(otherRow.scanCompleted, isTrue);
+
+    // Going offline before pending scan leaves the skipped comic untouched.
+    final offlinePending = await scanner.scanPendingGoogleDriveComics(
+      driveSource,
+      fakeDrive,
+      isOnline: () => false,
+    );
+    expect(offlinePending.scannedCount, 0);
+    final stillPending = await (db.select(db.comics)
+          ..where((t) => t.id.equals(openReaderId)))
+        .getSingle();
+    expect(stillPending.scanCompleted, isFalse);
+  });
 }

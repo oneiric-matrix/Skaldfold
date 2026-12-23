@@ -9,6 +9,9 @@ import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/core/state/db_connection_native.dart'
     if (dart.library.js_interop) 'package:skaldfold/core/state/db_connection_web.dart'
     as db_conn;
+import 'package:skaldfold/core/widgets/connectivity_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/widgets/connectivity_web.dart'
+    as conn;
 import 'package:skaldfold/data/db/app_database.dart';
 
 /// Opens the persistent database for the active platform (native SQLite or Web IndexedDB).
@@ -225,13 +228,25 @@ class LibraryActions {
   }
 
   /// Rescans all registered local and Google Drive folder sources.
+  /// Stops immediately with zero changes if [isOnline] returns `false`, and
+  /// skips any comic matching [shouldSkipComic] (e.g. the comic currently open
+  /// in the Reader).
   Future<ScanResult> rescanAllSources({
     Directory? coversDirectory,
     Directory? tempDirectory,
     CloudFolderClient? googleDriveClient,
     ScanProgressCallback? onProgress,
     void Function(int comicId, bool isScanning)? onScanningChanged,
+    bool Function()? isOnline,
+    bool Function(int comicId)? shouldSkipComic,
   }) async {
+    final online = isOnline ?? conn.isBrowserOnline;
+    if (!online()) {
+      return const ScanResult(
+        addedOrUpdatedCount: 0,
+        markedMissingCount: 0,
+      );
+    }
     final scanner = FolderScanner(
       database: db,
       coversDirectory: coversDirectory,
@@ -249,6 +264,13 @@ class LibraryActions {
 
     // Phase 1: Reconcile ALL added folders and sub-folders first.
     for (final source in sources) {
+      if (!online()) {
+        return ScanResult(
+          addedOrUpdatedCount: added,
+          markedMissingCount: missing,
+          errors: errors,
+        );
+      }
       if (source.kind == SourceKind.local) {
         final res = await scanner.scanLocalSource(
           source,
@@ -267,6 +289,7 @@ class LibraryActions {
         final reconciled = await scanner.reconcileGoogleDriveSource(
           source,
           googleDriveClient,
+          isOnline: online,
         );
         added += reconciled.addedCount;
         missing += reconciled.markedMissingCount;
@@ -279,14 +302,19 @@ class LibraryActions {
     // Phase 2: Sequentially scan metadata & cover for all pending Drive comics
     // whose scanCompleted flag is false.
     var scannedPending = 0;
-    if (googleDriveClient != null) {
+    if (googleDriveClient != null && online()) {
       for (final source in driveSources) {
+        if (!online()) {
+          break;
+        }
         final pendingRes = await scanner.scanPendingGoogleDriveComics(
           source,
           googleDriveClient,
           entryNamesById: driveEntryNames[source.id] ?? const {},
           onProgress: onProgress,
           onScanningChanged: onScanningChanged,
+          isOnline: online,
+          shouldSkipComic: shouldSkipComic,
         );
         scannedPending += pendingRes.scannedCount;
         errors.addAll(pendingRes.errors);
@@ -352,6 +380,9 @@ final globalScanStateProvider =
 
 /// Reactive set of comic IDs whose cover/metadata scan is currently in progress.
 final scanningComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
+
+/// ID of the comic currently open in the Reader, so background scans skip it.
+final activeReaderComicIdProvider = StateProvider<int?>((ref) => null);
 
 final libraryActionsProvider = Provider<LibraryActions>((ref) {
   return LibraryActions(ref.watch(appDatabaseProvider));

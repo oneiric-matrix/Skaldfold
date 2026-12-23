@@ -11,13 +11,33 @@ import 'package:skaldfold/features/library/home_screen.dart';
 import 'package:skaldfold/features/reader/reader_screen.dart';
 import 'package:skaldfold/features/settings/settings_screen.dart';
 
-final appRouterProvider = Provider<GoRouter>((ref) {
-  final session = ref.watch(authControllerProvider);
+class _AuthRefreshListenable extends ChangeNotifier {
+  _AuthRefreshListenable(Ref ref) {
+    _sub = ref.listen<bool>(
+      authControllerProvider.select((s) => s != null),
+      (_, __) => notifyListeners(),
+    );
+  }
 
-  return GoRouter(
-    initialLocation: session == null ? '/signin' : '/home',
+  late final ProviderSubscription<bool> _sub;
+
+  @override
+  void dispose() {
+    _sub.close();
+    super.dispose();
+  }
+}
+
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final refreshListenable = _AuthRefreshListenable(ref);
+  ref.onDispose(refreshListenable.dispose);
+
+  final router = GoRouter(
+    initialLocation:
+        ref.read(authControllerProvider) == null ? '/signin' : '/home',
+    refreshListenable: refreshListenable,
     redirect: (context, state) {
-      final isSignedIn = session != null;
+      final isSignedIn = ref.read(authControllerProvider) != null;
       final isAuthRoute =
           state.matchedLocation == '/signin' || state.matchedLocation == '/signup';
       if (!isSignedIn && !isAuthRoute) {
@@ -73,6 +93,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(router.dispose);
+  return router;
 });
 
 class SkaldfoldApp extends ConsumerWidget {

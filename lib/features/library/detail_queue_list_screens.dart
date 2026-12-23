@@ -111,18 +111,25 @@ Future<void> downloadComicsOffline(
               await ref
                   .read(authControllerProvider.notifier)
                   .clearCachedGoogleAccessToken();
-              // Never spawn a second OAuth popup mid-download; fail cleanly.
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Google session expired — tap Rescan to reconnect.',
-                    ),
-                  ),
-                );
+              try {
+                token = await ref
+                    .read(authControllerProvider.notifier)
+                    .requireGoogleAccessToken(
+                      forceRefresh: true,
+                      interactive: true,
+                    );
+                request = http.Request('GET', uri)
+                  ..headers['Authorization'] = 'Bearer $token';
+                streamed = await httpClient.send(request);
+              } on AuthException catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(e.message)),
+                  );
+                }
+                _pendingDownloadQueue.clear();
+                continue;
               }
-              _pendingDownloadQueue.clear();
-              continue;
             }
             if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
               await streamed.stream.drain<void>();

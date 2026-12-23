@@ -211,6 +211,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
     setState(() => _rescanning = true);
+    ref.read(globalScanStateProvider.notifier).state = GlobalScanState.scanning;
     try {
       Directory? coversDir;
       Directory? tempDir;
@@ -275,6 +276,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) {
         setState(() => _rescanning = false);
       }
+      ref.read(globalScanStateProvider.notifier).state =
+          GlobalScanState.complete;
     }
   }
 
@@ -392,6 +395,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final queueCount = (queueAsync.valueOrNull ?? const <Comic>[]).length;
     final downloadingIds = ref.watch(downloadingComicIdsProvider);
     final scanningIds = ref.watch(scanningComicIdsProvider);
+    final globalScanState = ref.watch(globalScanStateProvider);
     final queuedDownloadIds = ref.watch(queuedDownloadIdsProvider).toSet();
     final cachedIds =
         ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
@@ -453,7 +457,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             onPressed: () => context.push('/downloads'),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 8),
             child: InkWell(
               onTap: () => context.push('/queue'),
               borderRadius: BorderRadius.circular(999),
@@ -485,6 +489,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
           ),
+          if (globalScanState != GlobalScanState.idle)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Tooltip(
+                message: globalScanState == GlobalScanState.scanning
+                    ? 'Scanning folders...'
+                    : 'All folders scanned',
+                child: globalScanState == GlobalScanState.scanning
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: PanelPopTheme.tangerinePop,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.check_circle,
+                        size: 18,
+                        color: Colors.greenAccent,
+                      ),
+              ),
+            ),
         ],
       ),
       bottomNavigationBar: const StitchBottomNav(currentIndex: 0),

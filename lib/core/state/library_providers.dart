@@ -322,6 +322,12 @@ final downloadingComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
 /// Reactive list of comic IDs waiting their turn in the sequential download queue.
 final queuedDownloadIdsProvider = StateProvider<List<int>>((ref) => const []);
 
+/// Global scan status shown at the top right of the Home AppBar.
+enum GlobalScanState { idle, scanning, complete }
+
+final globalScanStateProvider =
+    StateProvider<GlobalScanState>((ref) => GlobalScanState.idle);
+
 /// Reactive set of comic IDs whose cover/metadata scan is currently in progress.
 final scanningComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
 

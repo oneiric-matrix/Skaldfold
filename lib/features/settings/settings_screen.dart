@@ -742,8 +742,35 @@ class _GoogleDrivePickerDialogState extends State<_GoogleDrivePickerDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isVirtualRoot = _currentFolderId == 'sharedWithMe';
     return AlertDialog(
-      title: Text('Drive: $_currentFolderName'),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Drive: $_currentFolderName'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ChoiceChip(
+                  label: const Text('My Drive'),
+                  selected: _currentFolderId != 'sharedWithMe',
+                  onSelected: (_) => _load('root', 'My Drive'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  label: const Text('Shared with me'),
+                  selected: _currentFolderId == 'sharedWithMe',
+                  onSelected: (_) => _load('sharedWithMe', 'Shared with me'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 320,
         height: 280,
@@ -771,14 +798,16 @@ class _GoogleDrivePickerDialogState extends State<_GoogleDrivePickerDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(
-            context,
-            CloudEntry(
-              id: _currentFolderId,
-              name: _currentFolderName,
-              isFolder: true,
-            ),
-          ),
+          onPressed: isVirtualRoot
+              ? null
+              : () => Navigator.pop(
+                    context,
+                    CloudEntry(
+                      id: _currentFolderId,
+                      name: _currentFolderName,
+                      isFolder: true,
+                    ),
+                  ),
           child: const Text('Select This Folder'),
         ),
       ],

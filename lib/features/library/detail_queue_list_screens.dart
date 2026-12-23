@@ -220,12 +220,29 @@ class ComicDetailScreen extends ConsumerWidget {
     final id = int.tryParse(comicId);
     final comics = ref.watch(comicsStreamProvider).valueOrNull ?? const <Comic>[];
     final comic = comics.where((c) => c.id == id).firstOrNull;
+    final cachedIds =
+        ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
+    final isOnline = ref.watch(isOnlineProvider);
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
 
     if (comic == null) {
       return Scaffold(
         appBar: AppBar(leading: const StitchBackButton()),
         body: const Center(child: Text('Comic not found.')),
+      );
+    }
+    if (!isOnline && !cachedIds.contains(comic.id)) {
+      return Scaffold(
+        appBar: AppBar(leading: const StitchBackButton()),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'This comic is not downloaded for offline viewing.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
       );
     }
 
@@ -376,8 +393,14 @@ class CurrentQueueScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final queue =
+    final allQueue =
         ref.watch(currentQueueStreamProvider).valueOrNull ?? const <Comic>[];
+    final cachedIds =
+        ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
+    final isOnline = ref.watch(isOnlineProvider);
+    final queue = isOnline
+        ? allQueue
+        : allQueue.where((c) => cachedIds.contains(c.id)).toList();
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
 
     return Scaffold(
@@ -546,10 +569,16 @@ class ReadingListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final numericId = int.tryParse(listId);
-    final items = numericId == null
+    final allItems = numericId == null
         ? const <Comic>[]
         : (ref.watch(readingListItemsProvider(numericId)).valueOrNull ??
             const <Comic>[]);
+    final cachedIds =
+        ref.watch(cachedComicIdsProvider).valueOrNull ?? const <int>{};
+    final isOnline = ref.watch(isOnlineProvider);
+    final items = isOnline
+        ? allItems
+        : allItems.where((c) => cachedIds.contains(c.id)).toList();
     final lists =
         ref.watch(readingListsStreamProvider).valueOrNull ?? const <ReadingList>[];
     final listName =

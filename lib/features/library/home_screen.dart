@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,6 +8,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/cloud/google_drive_client.dart';
+import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/cloud/web_comic_store_web.dart'
+    as web_store;
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/comic_card.dart';
@@ -23,17 +27,41 @@ double comicProgress(Comic comic) {
   return (comic.currentPage / comic.pageCount).clamp(0.0, 1.0);
 }
 
-/// Builds a cover widget from a local cached thumbnail path if it exists.
+/// Builds a cover widget from a local cached thumbnail path (native) or
+/// IndexedDB cover bytes (`idb://cover_<id>`, Web PWA).
 Widget? buildCoverWidget(Comic comic) {
   final coverPath = comic.coverPath;
   if (coverPath == null || coverPath.isEmpty) {
     return null;
+  }
+  if (kIsWeb || coverPath.startsWith('idb://')) {
+    return _WebCoverImage(comicId: comic.id);
   }
   final file = File(coverPath);
   if (!file.existsSync()) {
     return null;
   }
   return Image.file(file, fit: BoxFit.cover);
+}
+
+class _WebCoverImage extends StatelessWidget {
+  const _WebCoverImage({required this.comicId});
+
+  final int comicId;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: web_store.readWebArchive(-comicId),
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes == null || bytes.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return Image.memory(bytes, fit: BoxFit.cover);
+      },
+    );
+  }
 }
 
 class HomeScreen extends ConsumerStatefulWidget {

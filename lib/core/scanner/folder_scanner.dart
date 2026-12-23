@@ -6,7 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:skaldfold/core/archive/comic_archive.dart';
+import 'package:skaldfold/core/archive/web_cbr_archive_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/archive/web_cbr_archive_web.dart'
+    as web_cbr;
 import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
+    if (dart.library.js_interop) 'package:skaldfold/core/cloud/web_comic_store_web.dart'
+    as web_store;
 import 'package:skaldfold/core/metadata/cover_ocr.dart';
 import 'package:skaldfold/core/metadata/filename_parser.dart';
 import 'package:skaldfold/core/metadata/metadata_lookup.dart';
@@ -357,6 +363,8 @@ class FolderScanner {
           final parsedName = parseComicFilename(entry.name);
           final fallbackTitle = deriveTitleFromFilename(entry.name);
           String? author;
+          String? coverPath;
+          int pageCount = 0;
           try {
             if (metadataLookup != null) {
               final enriched = await metadataLookup!.lookup(parsedName);
@@ -365,7 +373,8 @@ class FolderScanner {
           } on Object {
             // Best-effort metadata lookup on Web.
           }
-          await database.upsertComicFromScan(
+          // Upsert first so we have a stable comic.id for IndexedDB cover key.
+          final comicId = await database.upsertComicFromScan(
             sourceId: source.id,
             relativePathOrId: entry.id,
             title: fallbackTitle,
@@ -373,6 +382,43 @@ class FolderScanner {
             issueNumber: parsedName.issueNumber,
             now: timestamp,
           );
+          try {
+            // Check if a full archive is already cached in IndexedDB and
+            // extract the first page as the cover during scan.
+            final cachedBytes = await web_store.readWebArchive(comicId);
+            if (cachedBytes != null && cachedBytes.isNotEmpty) {
+              final format =
+                  detectArchiveFormat(entry.name, headerBytes: cachedBytes);
+              final ComicArchive archive = format == ComicArchiveFormat.cbz
+                  ? MemoryCbzComicArchive(cachedBytes)
+                  : web_cbr.createWebCbrArchive(cachedBytes);
+              try {
+                final pages = await archive.sortedPageEntries();
+                pageCount = pages.length;
+                if (pages.isNotEmpty) {
+                  final coverBytes = await archive.readEntry(pages.first);
+                  await web_store.saveWebArchive(-comicId, coverBytes);
+                  coverPath = 'idb://cover_$comicId';
+                }
+              } finally {
+                await archive.close();
+              }
+            }
+          } on Object {
+            // Keep scanning remaining comics even if one cover fails.
+          }
+          if (coverPath != null || pageCount > 0) {
+            await database.upsertComicFromScan(
+              sourceId: source.id,
+              relativePathOrId: entry.id,
+              title: fallbackTitle,
+              author: author,
+              issueNumber: parsedName.issueNumber,
+              pageCount: pageCount,
+              coverPath: coverPath,
+              now: timestamp,
+            );
+          }
           addedOrUpdated++;
           completed++;
           onProgress?.call(completed, comicEntries.length, fallbackTitle);

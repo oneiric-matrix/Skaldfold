@@ -111,12 +111,18 @@ Future<void> downloadComicsOffline(
               await ref
                   .read(authControllerProvider.notifier)
                   .clearCachedGoogleAccessToken();
-              token = await ref
-                  .read(authControllerProvider.notifier)
-                  .requireGoogleAccessToken();
-              request = http.Request('GET', uri)
-                ..headers['Authorization'] = 'Bearer $token';
-              streamed = await httpClient.send(request);
+              // Never spawn a second OAuth popup mid-download; fail cleanly.
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Google session expired — tap Rescan to reconnect.',
+                    ),
+                  ),
+                );
+              }
+              _pendingDownloadQueue.clear();
+              continue;
             }
             if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
               await streamed.stream.drain<void>();
@@ -150,21 +156,42 @@ Future<void> downloadComicsOffline(
                     lastOpenedAt: Value(DateTime.now().toUtc()),
                   ),
                 );
-            // Extract cover & metadata immediately so Home/Detail/Queue update live.
-            try {
-              await extractAndSaveWebCover(
-                db: db,
-                sourceId: comic.sourceId,
-                comicId: comic.id,
-                relativePathOrId: comic.relativePathOrId,
-                fallbackTitle: comic.title,
-                bytes: bytes,
-                existingAuthor: comic.author,
-                existingSeries: comic.series,
-                existingIssueNumber: comic.issueNumber,
-              );
-            } on Object {
-              // Keep cached archive even if cover extraction fails.
+            // Only extract cover if missing, and avoid sending huge 60+ MB
+            // archives wholesale into unrar.wasm (prevents iPad Safari OOM).
+            final hasCover =
+                comic.coverPath != null && comic.coverPath!.isNotEmpty;
+            if (!hasCover) {
+              try {
+                final miniRar = tryTruncateRar4ToFirstImage(bytes);
+                if (miniRar != null) {
+                  await extractAndSaveWebCover(
+                    db: db,
+                    sourceId: comic.sourceId,
+                    comicId: comic.id,
+                    relativePathOrId: comic.relativePathOrId,
+                    fallbackTitle: comic.title,
+                    bytes: miniRar,
+                    existingAuthor: comic.author,
+                    existingSeries: comic.series,
+                    existingIssueNumber: comic.issueNumber,
+                    isPartialRange: true,
+                  );
+                } else if (bytes.length <= 60 * 1024 * 1024) {
+                  await extractAndSaveWebCover(
+                    db: db,
+                    sourceId: comic.sourceId,
+                    comicId: comic.id,
+                    relativePathOrId: comic.relativePathOrId,
+                    fallbackTitle: comic.title,
+                    bytes: bytes,
+                    existingAuthor: comic.author,
+                    existingSeries: comic.series,
+                    existingIssueNumber: comic.issueNumber,
+                  );
+                }
+              } on Object {
+                // Keep cached archive even if cover extraction fails.
+              }
             }
           } finally {
             httpClient.close();

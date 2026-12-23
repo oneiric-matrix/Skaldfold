@@ -42,8 +42,11 @@ class GoogleDriveFolderClient implements CloudFolderClient {
     String? pageToken;
 
     do {
+      final query = folderId == 'sharedWithMe'
+          ? "sharedWithMe = true and mimeType = '$kGoogleDriveFolderMimeType' and trashed = false"
+          : "'$escapedId' in parents and trashed = false";
       final params = <String, String>{
-        'q': "'$escapedId' in parents and trashed = false",
+        'q': query,
         'fields':
             'nextPageToken,files(id,name,mimeType,size,shortcutDetails(targetId,targetMimeType))',
         'pageSize': '1000',

@@ -629,12 +629,16 @@ class FolderScanner {
               }
               if (!gotCover && online() && !skip(comicId)) {
                 onScanStageChanged?.call(comicId, 'COVER');
-                final fullRaw =
-                    await client.downloadBytes(comic.relativePathOrId);
+                // Avoid downloading huge archives (e.g. 400+ MB) into iPad
+                // Safari RAM just to extract a cover during background scan.
+                final rangeFallback = await client.downloadBytes(
+                  comic.relativePathOrId,
+                  maxBytes: 60 * 1024 * 1024,
+                );
                 if (!online() || skip(comicId)) {
                   continue;
                 }
-                if (fullRaw.isNotEmpty) {
+                if (rangeFallback != null && rangeFallback.isNotEmpty) {
                   onScanStageChanged?.call(comicId, 'EXTRACT');
                   await extractAndSaveWebCover(
                     db: database,
@@ -642,7 +646,7 @@ class FolderScanner {
                     comicId: comicId,
                     relativePathOrId: comic.relativePathOrId,
                     fallbackTitle: fallbackTitle,
-                    bytes: Uint8List.fromList(fullRaw),
+                    bytes: Uint8List.fromList(rangeFallback),
                     existingAuthor: author,
                     existingIssueNumber:
                         comic.issueNumber ?? parsedName.issueNumber,

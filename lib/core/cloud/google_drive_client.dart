@@ -155,7 +155,26 @@ class GoogleDriveFolderClient implements CloudFolderClient {
 
   /// Downloads a file's raw bytes directly into memory (used on Web PWA for
   /// scan-time cover extraction without `dart:io` `File`).
-  Future<List<int>> downloadBytes(String fileId) async {
+  ///
+  /// When [maxBytes] is provided, checks the file size via a cheap metadata
+  /// request first and skips downloading (returning `null`) if the file exceeds
+  /// [maxBytes], protecting mobile browsers from out-of-memory crashes.
+  Future<List<int>?> downloadBytes(String fileId, {int? maxBytes}) async {
+    if (maxBytes != null) {
+      final metaUri = Uri.https(
+        'www.googleapis.com',
+        '/drive/v3/files/$fileId',
+        {'fields': 'size', 'supportsAllDrives': 'true'},
+      );
+      final metaRes = await _getWithAuthRetry(metaUri);
+      if (metaRes.statusCode >= 200 && metaRes.statusCode < 300) {
+        final decoded = jsonDecode(metaRes.body) as Map<String, dynamic>;
+        final size = int.tryParse('${decoded['size']}') ?? 0;
+        if (size > maxBytes) {
+          return null;
+        }
+      }
+    }
     final uri = Uri.https(
       'www.googleapis.com',
       '/drive/v3/files/$fileId',

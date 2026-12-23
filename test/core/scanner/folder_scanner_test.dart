@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -176,5 +177,116 @@ void main() {
           ..where((t) => t.sourceId.equals(driveSourceId)))
         .get();
     expect(indexed.map((c) => c.title).toSet(), {'batman 01', 'saga 02'});
+  });
+
+  test(
+      'reconcileGoogleDriveSource adds new pending, leaves existing untouched, '
+      'and marks missing non-downloaded grey before sequential scan', () async {
+    final driveSourceId = await db.into(db.comicSources).insert(
+          ComicSourcesCompanion.insert(
+            name: 'Drive Reconcile',
+            kind: SourceKind.googleDrive,
+            uriOrId: 'root-folder',
+          ),
+        );
+    final driveSource = await (db.select(db.comicSources)
+          ..where((t) => t.id.equals(driveSourceId)))
+        .getSingle();
+
+    final t0 = DateTime.utc(2026, 1, 1);
+    final t1 = DateTime.utc(2026, 1, 2);
+
+    // Existing scanned comic that stays in folder (should NOT be touched).
+    final existingId = await db.upsertComicFromScan(
+      sourceId: driveSourceId,
+      relativePathOrId: 'keep-me',
+      title: 'Original Title',
+      author: 'Original Author',
+      scanCompleted: true,
+      now: t0,
+    );
+    // Missing comic NOT downloaded (should be marked missing/grey).
+    final missingId = await db.upsertComicFromScan(
+      sourceId: driveSourceId,
+      relativePathOrId: 'gone-not-dl',
+      title: 'Gone Not Downloaded',
+      scanCompleted: true,
+      now: t0,
+    );
+    // Missing comic IS downloaded (should stay active).
+    final cachedMissingId = await db.upsertComicFromScan(
+      sourceId: driveSourceId,
+      relativePathOrId: 'gone-dl',
+      title: 'Gone Downloaded',
+      scanCompleted: true,
+      now: t0,
+    );
+    await db.into(db.cachedFiles).insert(
+          CachedFilesCompanion.insert(
+            comicId: Value(cachedMissingId),
+            localPath: 'idb://gone-dl',
+            sizeBytes: 1024,
+          ),
+        );
+
+    final fakeDrive = _FakeDriveClient({
+      'root-folder': [
+        const CloudEntry(id: 'keep-me', name: 'different_name.cbz', isFolder: false),
+        const CloudEntry(id: 'brand-new', name: 'new_issue_01.cbz', isFolder: false),
+      ],
+    });
+
+    final scanner = FolderScanner(database: db);
+    final reconciled = await scanner.reconcileGoogleDriveSource(
+      driveSource,
+      fakeDrive,
+      now: t1,
+    );
+
+    expect(reconciled.addedCount, 1);
+    expect(reconciled.markedMissingCount, 1);
+
+    final kept = await (db.select(db.comics)
+          ..where((t) => t.id.equals(existingId)))
+        .getSingle();
+    expect(kept.title, 'Original Title');
+    expect(kept.author, 'Original Author');
+    expect(kept.scanCompleted, isTrue);
+    expect(kept.isMissing, isFalse);
+
+    final missing = await (db.select(db.comics)
+          ..where((t) => t.id.equals(missingId)))
+        .getSingle();
+    expect(missing.isMissing, isTrue);
+
+    final cachedMissing = await (db.select(db.comics)
+          ..where((t) => t.id.equals(cachedMissingId)))
+        .getSingle();
+    expect(cachedMissing.isMissing, isFalse);
+
+    final brandNew = await (db.select(db.comics)
+          ..where((t) => t.relativePathOrId.equals('brand-new')))
+        .getSingle();
+    expect(brandNew.scanCompleted, isFalse);
+    expect(brandNew.isMissing, isFalse);
+
+    // Phase 2: scan pending items one by one and verify scanCompleted flips true.
+    final events = <String>[];
+    final pendingRes = await scanner.scanPendingGoogleDriveComics(
+      driveSource,
+      fakeDrive,
+      entryNamesById: reconciled.entryNamesById,
+      now: t1,
+      onScanningChanged: (id, isScanning) {
+        events.add('$id:$isScanning');
+      },
+    );
+    expect(pendingRes.scannedCount, 1);
+    expect(events, ['${brandNew.id}:true', '${brandNew.id}:false']);
+
+    final scannedNew = await (db.select(db.comics)
+          ..where((t) => t.id.equals(brandNew.id)))
+        .getSingle();
+    expect(scannedNew.scanCompleted, isTrue);
   });
 }

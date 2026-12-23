@@ -106,8 +106,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoResumeScan());
   }
 
-  /// Automatically resumes scanning any remaining comics that don't have a
-  /// cover yet once per session when the app reopens online.
+  /// Automatically reconciles linked folders and resumes scanning any comics
+  /// whose `scanCompleted` flag is still `false` once per session when online.
   Future<void> _maybeAutoResumeScan() async {
     if (_didAutoResumeThisSession ||
         !mounted ||
@@ -123,12 +123,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (session?.isGoogleLinked != true) {
       return;
     }
-    final comics = await ref.read(appDatabaseProvider).select(
-          ref.read(appDatabaseProvider).comics,
-        ).get();
-    final hasUncovered =
-        comics.any((c) => c.coverPath == null || c.coverPath!.isEmpty);
-    if (!hasUncovered || !mounted || _rescanning) {
+    final sources = await ref
+        .read(appDatabaseProvider)
+        .select(ref.read(appDatabaseProvider).comicSources)
+        .get();
+    if (sources.isEmpty || !mounted || _rescanning) {
       return;
     }
     await _handleRescan();
@@ -720,7 +719,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   isMissing: comic.isMissing,
                   isSelected: isSelected,
                   isDownloading: downloadingIds.contains(comic.id),
-                  isScanning: scanningIds.contains(comic.id),
+                  isScanning: scanningIds.contains(comic.id) ||
+                      (!comic.scanCompleted && !comic.isMissing),
                   isDownloadQueued: queuedDownloadIds.contains(comic.id),
                   isDownloaded: cachedIds.contains(comic.id),
                   coverWidget: buildCoverWidget(comic),

@@ -128,8 +128,8 @@ void main() {
 
       expect(result.addedOrUpdatedCount, 4);
       expect(result.errors, isEmpty);
-      // Confirm downloads actually overlapped in parallel.
-      expect(client.peakConcurrentDownloads, greaterThanOrEqualTo(2));
+      // Confirm pending comics are scanned strictly one by one (sequential).
+      expect(client.peakConcurrentDownloads, 1);
       expect(progressCalls.length, 4);
       expect(ocr.scannedPaths.length, 4);
 
@@ -145,6 +145,7 @@ void main() {
       for (final comic in comics) {
         expect(comic.pageCount, 3);
         expect(comic.author, 'Jonathan Hickman');
+        expect(comic.scanCompleted, isTrue);
         expect(comic.coverPath, isNotNull);
         expect(File(comic.coverPath!).existsSync(), isTrue);
       }

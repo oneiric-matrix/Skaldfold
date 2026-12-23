@@ -37,6 +37,7 @@ class Comics extends Table {
   IntColumn get pageCount => integer().withDefault(const Constant(0))();
   TextColumn get coverPath => text().nullable()();
   BoolColumn get isMissing => boolean().withDefault(const Constant(false))();
+  BoolColumn get scanCompleted => boolean().withDefault(const Constant(false))();
   IntColumn get currentPage => integer().withDefault(const Constant(0))();
   BoolColumn get isCompleted => boolean().withDefault(const Constant(false))();
   TextColumn get readingDirection => textEnum<ReadingDirection>().nullable()();
@@ -119,7 +120,35 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (Migrator m) async {
+          await m.createAll();
+        },
+        onUpgrade: (Migrator m, int from, int to) async {
+          if (from < 2) {
+            await m.addColumn(comics, comics.scanCompleted);
+            // Treat existing comics that already have a cover as scanned so
+            // they aren't unnecessarily re-scanned after upgrade.
+            await customStatement(
+              "UPDATE comics SET scan_completed = 1 WHERE cover_path IS NOT NULL AND cover_path != ''",
+            );
+          }
+        },
+      );
+
+  /// Marks [comicId] as having completed metadata and cover scanning.
+  Future<void> markComicScanCompleted(int comicId, {DateTime? now}) async {
+    final timestamp = now ?? DateTime.now().toUtc();
+    await (update(comics)..where((t) => t.id.equals(comicId))).write(
+      ComicsCompanion(
+        scanCompleted: const Value(true),
+        updatedAt: Value(timestamp),
+      ),
+    );
+  }
 
   /// Inserts a newly discovered comic or updates an existing one matched by
   /// `(sourceId, relativePathOrId)`. Restores `isMissing` to `false` if found
@@ -133,6 +162,7 @@ class AppDatabase extends _$AppDatabase {
     String? issueNumber,
     int pageCount = 0,
     String? coverPath,
+    bool? scanCompleted,
     DateTime? now,
   }) async {
     final timestamp = now ?? DateTime.now().toUtc();
@@ -156,6 +186,7 @@ class AppDatabase extends _$AppDatabase {
           pageCount: Value(pageCount),
           coverPath: Value(coverPath),
           isMissing: const Value(false),
+          scanCompleted: Value(scanCompleted ?? false),
           createdAt: Value(timestamp),
           updatedAt: Value(timestamp),
         ),
@@ -171,6 +202,9 @@ class AppDatabase extends _$AppDatabase {
         pageCount: Value(pageCount > 0 ? pageCount : existing.pageCount),
         coverPath: Value(coverPath ?? existing.coverPath),
         isMissing: const Value(false),
+        scanCompleted: scanCompleted != null
+            ? Value(scanCompleted)
+            : const Value.absent(),
         updatedAt: Value(timestamp),
       ),
     );

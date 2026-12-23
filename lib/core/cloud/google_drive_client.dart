@@ -121,6 +121,21 @@ class GoogleDriveFolderClient implements CloudFolderClient {
     return destination;
   }
 
+  /// Downloads a file's raw bytes directly into memory (used on Web PWA for
+  /// scan-time cover extraction without `dart:io` `File`).
+  Future<List<int>> downloadBytes(String fileId) async {
+    final uri = Uri.https(
+      'www.googleapis.com',
+      '/drive/v3/files/$fileId',
+      {'alt': 'media', 'supportsAllDrives': 'true'},
+    );
+    final response = await _client.get(uri, headers: await _authHeaders());
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw GoogleDriveApiException(response.statusCode, response.body);
+    }
+    return response.bodyBytes;
+  }
+
   /// Downloads only a byte range (`bytes=start-end`) from Google Drive, e.g.
   /// the first chunk of a `.cbr` or Central Directory of a `.cbz`.
   Future<List<int>> downloadRange(

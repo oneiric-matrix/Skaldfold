@@ -6,10 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:skaldfold/core/archive/comic_archive.dart';
-import 'package:skaldfold/core/archive/web_cbr_archive_stub.dart'
-    if (dart.library.js_interop) 'package:skaldfold/core/archive/web_cbr_archive_web.dart'
-    as web_cbr;
+import 'package:skaldfold/core/archive/web_cover_helper.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
+import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/cloud/web_comic_store_stub.dart'
     if (dart.library.js_interop) 'package:skaldfold/core/cloud/web_comic_store_web.dart'
     as web_store;
@@ -319,6 +318,7 @@ class FolderScanner {
     CloudFolderClient client, {
     DateTime? now,
     ScanProgressCallback? onProgress,
+    void Function(int comicId, bool isScanning)? onScanningChanged,
   }) async {
     final timestamp = now ?? DateTime.now().toUtc();
     final seenIds = <String>{};
@@ -358,13 +358,11 @@ class FolderScanner {
       var completed = 0;
       await _runBoundedPool<CloudEntry>(
         comicEntries,
-        concurrency: maxConcurrency,
+        concurrency: 2,
         worker: (entry) async {
           final parsedName = parseComicFilename(entry.name);
           final fallbackTitle = deriveTitleFromFilename(entry.name);
           String? author;
-          String? coverPath;
-          int pageCount = 0;
           try {
             if (metadataLookup != null) {
               final enriched = await metadataLookup!.lookup(parsedName);
@@ -373,7 +371,8 @@ class FolderScanner {
           } on Object {
             // Best-effort metadata lookup on Web.
           }
-          // Upsert first so we have a stable comic.id for IndexedDB cover key.
+          // Upsert first so we have a stable comic.id for IndexedDB cover key
+          // and can immediately display the SCAN badge on Home.
           final comicId = await database.upsertComicFromScan(
             sourceId: source.id,
             relativePathOrId: entry.id,
@@ -382,42 +381,38 @@ class FolderScanner {
             issueNumber: parsedName.issueNumber,
             now: timestamp,
           );
+          onScanningChanged?.call(comicId, true);
           try {
-            // Check if a full archive is already cached in IndexedDB and
-            // extract the first page as the cover during scan.
-            final cachedBytes = await web_store.readWebArchive(comicId);
-            if (cachedBytes != null && cachedBytes.isNotEmpty) {
-              final format =
-                  detectArchiveFormat(entry.name, headerBytes: cachedBytes);
-              final ComicArchive archive = format == ComicArchiveFormat.cbz
-                  ? MemoryCbzComicArchive(cachedBytes)
-                  : web_cbr.createWebCbrArchive(cachedBytes);
-              try {
-                final pages = await archive.sortedPageEntries();
-                pageCount = pages.length;
-                if (pages.isNotEmpty) {
-                  final coverBytes = await archive.readEntry(pages.first);
-                  await web_store.saveWebArchive(-comicId, coverBytes);
-                  coverPath = 'idb://cover_$comicId';
-                }
-              } finally {
-                await archive.close();
+            final existing = await (database.select(database.comics)
+                  ..where((t) => t.id.equals(comicId)))
+                .getSingleOrNull();
+            final hasCover =
+                existing?.coverPath != null && existing!.coverPath!.isNotEmpty;
+            if (!hasCover) {
+              Uint8List? bytes = await web_store.readWebArchive(comicId);
+              if ((bytes == null || bytes.isEmpty) &&
+                  client is GoogleDriveFolderClient) {
+                final raw = await client.downloadBytes(entry.id);
+                bytes = Uint8List.fromList(raw);
+              }
+              if (bytes != null && bytes.isNotEmpty) {
+                await extractAndSaveWebCover(
+                  db: database,
+                  sourceId: source.id,
+                  comicId: comicId,
+                  relativePathOrId: entry.id,
+                  fallbackTitle: fallbackTitle,
+                  bytes: bytes,
+                  existingAuthor: author,
+                  existingIssueNumber: parsedName.issueNumber,
+                  now: timestamp,
+                );
               }
             }
           } on Object {
             // Keep scanning remaining comics even if one cover fails.
-          }
-          if (coverPath != null || pageCount > 0) {
-            await database.upsertComicFromScan(
-              sourceId: source.id,
-              relativePathOrId: entry.id,
-              title: fallbackTitle,
-              author: author,
-              issueNumber: parsedName.issueNumber,
-              pageCount: pageCount,
-              coverPath: coverPath,
-              now: timestamp,
-            );
+          } finally {
+            onScanningChanged?.call(comicId, false);
           }
           addedOrUpdated++;
           completed++;

@@ -49,7 +49,29 @@ jobs:
               "\"assets/FontManifest.json\"];",
               "\"assets/FontManifest.json\",\"sql-wasm.js\",\"sql-wasm.wasm\",\"unrar/node-unrar-js.mjs\",\"unrar/unrar-worker.js\",\"unrar/unrar.wasm\"];"
             );
-            // 2. Fall back to cached index.html when navigating offline to "/" or any deep route.
+            // 2. Strip GitHub Pages subpath "/Skaldfold/" when computing RESOURCES key.
+            //    Without this, every request key starts with "Skaldfold/" and misses RESOURCES!
+            const keyRe = /var key = event\.request\.url\.substring\(origin\.length \+ 1\);/;
+            const keyReplacement = [
+              "var key = event.request.url.substring(origin.length + 1);",
+              "  if (key.startsWith(\"Skaldfold/\")) {",
+              "    key = key.substring(\"Skaldfold/\".length);",
+              "  }",
+              "  if (key === \"Skaldfold\") {",
+              "    key = \"\";",
+              "  }"
+            ].join("\n");
+            if (!keyRe.test(sw)) {
+              throw new Error("Could not locate fetch key calculation in flutter_service_worker.js");
+            }
+            sw = sw.replace(keyRe, keyReplacement);
+            // 3. Also route index.html through onlineFirst with offline fallback.
+            const idxRe = /if \(key == \x27\/\x27\) \{/;
+            if (!idxRe.test(sw)) {
+              throw new Error("Could not locate index.html route check in flutter_service_worker.js");
+            }
+            sw = sw.replace(idxRe, "if (key == \x27/\x27 || key == \x27index.html\x27) {");
+            // 4. Fall back to cached index.html when navigating offline to "/" or any deep route.
             const re = /return cache\.match\(event\.request\)\.then\(\(response\) => \{\r?\n\s*if \(response != null\) \{\r?\n\s*return response;\r?\n\s*\}\r?\n\s*throw error;\r?\n\s*\}\);/;
             const replacement = "return cache.match(event.request, {ignoreSearch: true}).then((response) => {\n          if (response != null) {\n            return response;\n          }\n          return cache.match(\"index.html\").then((fallback) => {\n            if (fallback != null) {\n              return fallback;\n            }\n            throw error;\n          });\n        });";
             if (!re.test(sw)) {
@@ -57,7 +79,7 @@ jobs:
             }
             sw = sw.replace(re, replacement);
             fs.writeFileSync(p, sw, "utf8");
-            console.log("Patched flutter_service_worker.js for offline launch.");
+            console.log("Patched flutter_service_worker.js with /Skaldfold/ base-path stripping and offline fallback.");
           '
 
       - name: Upload Pages Artifact

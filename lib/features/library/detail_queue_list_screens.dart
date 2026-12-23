@@ -1,12 +1,10 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/archive/web_cover_helper.dart';
@@ -98,110 +96,106 @@ Future<void> downloadComicsOffline(
             '/drive/v3/files/${comic.relativePathOrId}',
             {'alt': 'media', 'supportsAllDrives': 'true'},
           );
-          final httpClient = http.Client();
-          try {
-            var token = await ref
+          var token = await ref
+              .read(authControllerProvider.notifier)
+              .requireGoogleAccessToken();
+          void reportProgress(double fraction) {
+            ref.read(downloadProgressProvider.notifier).update(
+                  (m) => {...m, comic.id: fraction.clamp(0.0, 1.0)},
+                );
+          }
+
+          // Stream directly from fetch() into an IndexedDB Blob so the full
+          // archive is never duplicated inside Dart's heap (prevents iPad OOM).
+          var result = await web_store.downloadWebArchiveToIdb(
+            comicId: comic.id,
+            url: uri.toString(),
+            accessToken: token,
+            onProgress: reportProgress,
+          );
+          if (result.statusCode == 401) {
+            await ref
                 .read(authControllerProvider.notifier)
-                .requireGoogleAccessToken();
-            var request = http.Request('GET', uri)
-              ..headers['Authorization'] = 'Bearer $token';
-            var streamed = await httpClient.send(request);
-            if (streamed.statusCode == 401) {
-              await streamed.stream.drain<void>();
-              await ref
+                .clearCachedGoogleAccessToken();
+            try {
+              token = await ref
                   .read(authControllerProvider.notifier)
-                  .clearCachedGoogleAccessToken();
-              try {
-                token = await ref
-                    .read(authControllerProvider.notifier)
-                    .requireGoogleAccessToken(
-                      forceRefresh: true,
-                      interactive: true,
-                    );
-                request = http.Request('GET', uri)
-                  ..headers['Authorization'] = 'Bearer $token';
-                streamed = await httpClient.send(request);
-              } on AuthException catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(e.message)),
+                  .requireGoogleAccessToken(
+                    forceRefresh: true,
+                    interactive: true,
                   );
-                }
-                _pendingDownloadQueue.clear();
-                continue;
+              result = await web_store.downloadWebArchiveToIdb(
+                comicId: comic.id,
+                url: uri.toString(),
+                accessToken: token,
+                onProgress: reportProgress,
+              );
+            } on AuthException catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(e.message)),
+                );
               }
-            }
-            if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-              await streamed.stream.drain<void>();
+              _pendingDownloadQueue.clear();
               continue;
             }
-            final totalBytes = streamed.contentLength ?? 0;
-            final builder = BytesBuilder(copy: false);
-            var received = 0;
-            var lastPercent = -1;
-            await for (final chunk in streamed.stream) {
-              builder.add(chunk);
-              received += chunk.length;
-              if (totalBytes > 0) {
-                final fraction = (received / totalBytes).clamp(0.0, 1.0);
-                final percent = (fraction * 100).floor();
-                if (percent != lastPercent) {
-                  lastPercent = percent;
-                  ref.read(downloadProgressProvider.notifier).update(
-                        (m) => {...m, comic.id: fraction},
-                      );
-                }
-              }
-            }
-            final bytes = builder.takeBytes();
-            await web_store.saveWebArchive(comic.id, bytes);
-            await db.into(db.cachedFiles).insertOnConflictUpdate(
-                  CachedFilesCompanion.insert(
-                    comicId: Value(comic.id),
-                    localPath: 'idb://comic_${comic.id}',
-                    sizeBytes: bytes.length,
-                    lastOpenedAt: Value(DateTime.now().toUtc()),
-                  ),
+          }
+          if (!result.ok) {
+            continue;
+          }
+          await db.into(db.cachedFiles).insertOnConflictUpdate(
+                CachedFilesCompanion.insert(
+                  comicId: Value(comic.id),
+                  localPath: 'idb://comic_${comic.id}',
+                  sizeBytes: result.sizeBytes,
+                  lastOpenedAt: Value(DateTime.now().toUtc()),
+                ),
+              );
+          // Only extract cover if missing, using at most a 4 MB head slice
+          // (or small full archives) to prevent iPad Safari OOM.
+          final hasCover =
+              comic.coverPath != null && comic.coverPath!.isNotEmpty;
+          if (!hasCover) {
+            try {
+              final headBytes = await web_store.readWebArchiveHead(
+                comic.id,
+                4 * 1024 * 1024,
+              );
+              final miniRar = headBytes != null
+                  ? tryTruncateRar4ToFirstImage(headBytes)
+                  : null;
+              if (miniRar != null) {
+                await extractAndSaveWebCover(
+                  db: db,
+                  sourceId: comic.sourceId,
+                  comicId: comic.id,
+                  relativePathOrId: comic.relativePathOrId,
+                  fallbackTitle: comic.title,
+                  bytes: miniRar,
+                  existingAuthor: comic.author,
+                  existingSeries: comic.series,
+                  existingIssueNumber: comic.issueNumber,
+                  isPartialRange: true,
                 );
-            // Only extract cover if missing, and avoid sending huge 60+ MB
-            // archives wholesale into unrar.wasm (prevents iPad Safari OOM).
-            final hasCover =
-                comic.coverPath != null && comic.coverPath!.isNotEmpty;
-            if (!hasCover) {
-              try {
-                final miniRar = tryTruncateRar4ToFirstImage(bytes);
-                if (miniRar != null) {
+              } else if (result.sizeBytes <= 40 * 1024 * 1024) {
+                final fullBytes = await web_store.readWebArchive(comic.id);
+                if (fullBytes != null && fullBytes.isNotEmpty) {
                   await extractAndSaveWebCover(
                     db: db,
                     sourceId: comic.sourceId,
                     comicId: comic.id,
                     relativePathOrId: comic.relativePathOrId,
                     fallbackTitle: comic.title,
-                    bytes: miniRar,
-                    existingAuthor: comic.author,
-                    existingSeries: comic.series,
-                    existingIssueNumber: comic.issueNumber,
-                    isPartialRange: true,
-                  );
-                } else if (bytes.length <= 60 * 1024 * 1024) {
-                  await extractAndSaveWebCover(
-                    db: db,
-                    sourceId: comic.sourceId,
-                    comicId: comic.id,
-                    relativePathOrId: comic.relativePathOrId,
-                    fallbackTitle: comic.title,
-                    bytes: bytes,
+                    bytes: fullBytes,
                     existingAuthor: comic.author,
                     existingSeries: comic.series,
                     existingIssueNumber: comic.issueNumber,
                   );
                 }
-              } on Object {
-                // Keep cached archive even if cover extraction fails.
               }
+            } on Object {
+              // Keep cached archive even if cover extraction fails.
             }
-          } finally {
-            httpClient.close();
           }
         } else {
           final docs = await getApplicationDocumentsDirectory();

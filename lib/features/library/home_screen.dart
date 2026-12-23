@@ -120,6 +120,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           setState(() => _rescanning = false);
         }
         ref.read(scanningComicIdsProvider.notifier).state = const {};
+        ref.read(scanStatusProvider.notifier).state = const {};
         ref.read(globalScanStateProvider.notifier).state = GlobalScanState.idle;
       } else if (!wasOnline && online && widget.onRescan == null && !_rescanning) {
         // Automatically resume scanning when connectivity returns, without
@@ -411,6 +412,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 return next;
               });
             },
+            onScanStageChanged: (comicId, stage) {
+              if (!mounted) {
+                return;
+              }
+              ref.read(scanStatusProvider.notifier).update((m) {
+                final next = {...m};
+                if (stage == null) {
+                  next.remove(comicId);
+                } else {
+                  next[comicId] = stage;
+                }
+                return next;
+              });
+            },
           );
       if (mounted && conn.isBrowserOnline() && !silent) {
         final detail = result.errors.isNotEmpty
@@ -474,6 +489,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final downloadingIds = ref.watch(downloadingComicIdsProvider);
     final downloadProgressMap = ref.watch(downloadProgressProvider);
     final scanningIds = ref.watch(scanningComicIdsProvider);
+    final scanStatusMap = ref.watch(scanStatusProvider);
     final globalScanState = ref.watch(globalScanStateProvider);
     final queuedDownloadIds = ref.watch(queuedDownloadIdsProvider).toSet();
     final cachedIds =
@@ -544,6 +560,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         isDownloading: downloadingIds.contains(comic.id),
         downloadProgress: downloadProgressMap[comic.id],
         isScanning: _isOnline && scanningIds.contains(comic.id),
+        scanStage: scanStatusMap[comic.id],
         isDownloadQueued: queuedDownloadIds.contains(comic.id),
         isDownloaded: cachedIds.contains(comic.id),
         coverWidget: buildCoverWidget(comic),

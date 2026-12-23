@@ -17,6 +17,7 @@ class ComicCard extends StatelessWidget {
     this.isDownloadQueued = false,
     this.isDownloaded = false,
     this.isScanning = false,
+    this.scanStage,
     this.coverWidget,
     this.onTap,
     this.onLongPress,
@@ -32,6 +33,8 @@ class ComicCard extends StatelessWidget {
   final bool isDownloadQueued;
   final bool isDownloaded;
   final bool isScanning;
+  /// Optional short label describing the active scan stage (e.g. `COVER`, `META`).
+  final String? scanStage;
   final Widget? coverWidget;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -159,10 +162,10 @@ class ComicCard extends StatelessWidget {
                           width: 1.2,
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          SizedBox(
+                          const SizedBox(
                             width: 10,
                             height: 10,
                             child: CircularProgressIndicator(
@@ -170,10 +173,10 @@ class ComicCard extends StatelessWidget {
                               color: PanelPopTheme.tangerinePop,
                             ),
                           ),
-                          SizedBox(width: 4),
+                          const SizedBox(width: 4),
                           Text(
-                            'SCAN',
-                            style: TextStyle(
+                            scanStage ?? 'SCAN',
+                            style: const TextStyle(
                               fontSize: 8,
                               fontWeight: FontWeight.w800,
                               color: PanelPopTheme.tangerinePop,

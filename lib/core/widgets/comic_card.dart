@@ -15,6 +15,7 @@ class ComicCard extends StatelessWidget {
     this.isDownloading = false,
     this.isDownloadQueued = false,
     this.isDownloaded = false,
+    this.isScanning = false,
     this.coverWidget,
     this.onTap,
     this.onLongPress,
@@ -27,6 +28,7 @@ class ComicCard extends StatelessWidget {
   final bool isDownloading;
   final bool isDownloadQueued;
   final bool isDownloaded;
+  final bool isScanning;
   final Widget? coverWidget;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -75,7 +77,7 @@ class ComicCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (isDownloading)
+                if (isDownloading || isScanning)
                   Positioned(
                     top: 6,
                     left: 6,
@@ -93,10 +95,10 @@ class ComicCard extends StatelessWidget {
                           width: 1.2,
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          SizedBox(
+                          const SizedBox(
                             width: 10,
                             height: 10,
                             child: CircularProgressIndicator(
@@ -104,10 +106,10 @@ class ComicCard extends StatelessWidget {
                               color: PanelPopTheme.tangerinePop,
                             ),
                           ),
-                          SizedBox(width: 4),
+                          const SizedBox(width: 4),
                           Text(
-                            'DL',
-                            style: TextStyle(
+                            isDownloading ? 'DL' : 'SCAN',
+                            style: const TextStyle(
                               fontSize: 8,
                               fontWeight: FontWeight.w800,
                               color: PanelPopTheme.tangerinePop,

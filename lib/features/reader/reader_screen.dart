@@ -153,6 +153,27 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           0,
           effectiveCount > 0 ? effectiveCount - 1 : 0,
         );
+        String? webCoverPath = comic.coverPath;
+        if ((webCoverPath == null || webCoverPath.isEmpty) &&
+            entries.isNotEmpty) {
+          try {
+            final coverBytes = await webArchive.readEntry(entries.first);
+            await web_store.saveWebArchive(-comic.id, coverBytes);
+            webCoverPath = 'idb://cover_${comic.id}';
+          } on Object {
+            // Keep reading even if cover caching fails.
+          }
+        }
+        await db.upsertComicFromScan(
+          sourceId: source?.id ?? comic.sourceId,
+          relativePathOrId: comic.relativePathOrId,
+          title: info?.title ?? comic.title,
+          author: info?.author ?? comic.author,
+          series: info?.series ?? comic.series,
+          issueNumber: info?.number ?? comic.issueNumber,
+          pageCount: effectiveCount,
+          coverPath: webCoverPath,
+        );
         if (mounted) {
           setState(() {
             _archive = webArchive;

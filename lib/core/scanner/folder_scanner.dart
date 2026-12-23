@@ -615,6 +615,7 @@ class FolderScanner {
                     existingAuthor: author,
                     existingIssueNumber:
                         comic.issueNumber ?? parsedName.issueNumber,
+                    isPartialRange: true,
                     now: timestamp,
                   );
                   final updated = await (database.select(database.comics)

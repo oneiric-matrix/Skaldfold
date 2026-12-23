@@ -328,7 +328,7 @@ class AuthController extends StateNotifier<AuthSession?> {
   /// from Google Drive) so the next request fetches a fresh token.
   Future<void> clearCachedGoogleAccessToken() async {
     final current = state;
-    if (current == null) {
+    if (current == null || current.googleAccessToken == null) {
       return;
     }
     final cleared = AuthSession(

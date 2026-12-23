@@ -11,6 +11,7 @@ import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/permissions/storage_permissions.dart';
 import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
+import 'package:skaldfold/core/sync/app_sync_service.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/stitch_ui.dart';
 import 'package:skaldfold/data/db/app_database.dart';
@@ -185,6 +186,50 @@ class SettingsScreen extends ConsumerWidget {
                             }
                           },
                           child: const Text('Link Google'),
+                        ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.sync),
+                  title: const Text('Cloud Sync (Drive)'),
+                  subtitle: Text(
+                    ref.watch(lastSyncedAtProvider) != null
+                        ? 'Synced via Google Drive appDataFolder'
+                        : 'Sync progress & reading lists across devices',
+                  ),
+                  trailing: ref.watch(isSyncingProvider)
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : FilledButton(
+                          onPressed: () async {
+                            try {
+                              final updated = await syncWithGoogleDriveAppData(
+                                ref,
+                                silent: false,
+                              );
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      updated > 0
+                                          ? 'Sync complete: $updated item(s) updated.'
+                                          : 'Sync complete: already up to date.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            } on Object catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Sync failed: $e')),
+                                );
+                              }
+                            }
+                          },
+                          child: const Text('Sync Now'),
                         ),
                 ),
                 const Divider(height: 1),

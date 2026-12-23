@@ -38,6 +38,28 @@ jobs:
       - name: Build Flutter Web PWA
         run: flutter build web --release --base-href "/Skaldfold/"
 
+      - name: Harden Service Worker Offline Fallback
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "build/web/flutter_service_worker.js";
+            let sw = fs.readFileSync(p, "utf8");
+            // 1. Pre-cache offline DB & CBR WASM assets in CORE shell.
+            sw = sw.replace(
+              "\"assets/FontManifest.json\"];",
+              "\"assets/FontManifest.json\",\"sql-wasm.js\",\"sql-wasm.wasm\",\"unrar/node-unrar-js.mjs\",\"unrar/unrar-worker.js\",\"unrar/unrar.wasm\"];"
+            );
+            // 2. Fall back to cached index.html when navigating offline to "/" or any deep route.
+            const re = /return cache\.match\(event\.request\)\.then\(\(response\) => \{\r?\n\s*if \(response != null\) \{\r?\n\s*return response;\r?\n\s*\}\r?\n\s*throw error;\r?\n\s*\}\);/;
+            const replacement = "return cache.match(event.request, {ignoreSearch: true}).then((response) => {\n          if (response != null) {\n            return response;\n          }\n          return cache.match(\"index.html\").then((fallback) => {\n            if (fallback != null) {\n              return fallback;\n            }\n            throw error;\n          });\n        });";
+            if (!re.test(sw)) {
+              throw new Error("Could not locate onlineFirst fallback block in flutter_service_worker.js");
+            }
+            sw = sw.replace(re, replacement);
+            fs.writeFileSync(p, sw, "utf8");
+            console.log("Patched flutter_service_worker.js for offline launch.");
+          '
+
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -46,7 +46,12 @@ Widget? buildCoverWidget(Comic comic) {
   if (!file.existsSync()) {
     return null;
   }
-  return Image.file(file, fit: BoxFit.cover);
+  return Image.file(
+    file,
+    fit: BoxFit.cover,
+    cacheWidth: 360,
+    gaplessPlayback: true,
+  );
 }
 
 /// In-memory cache of IndexedDB cover `Future`s so rebuilding cards never
@@ -80,6 +85,7 @@ class _WebCoverImage extends StatelessWidget {
         return Image.memory(
           bytes,
           fit: BoxFit.cover,
+          cacheWidth: 360,
           gaplessPlayback: true,
         );
       },
@@ -512,9 +518,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.watch(readingListComicIdsProvider).valueOrNull ??
             const <int, Set<int>>{};
     final downloadingIds = ref.watch(downloadingComicIdsProvider);
-    final downloadProgressMap = ref.watch(downloadProgressProvider);
     final scanningIds = ref.watch(scanningComicIdsProvider);
-    final scanStatusMap = ref.watch(scanStatusProvider);
     final globalScanState = ref.watch(globalScanStateProvider);
     final queuedDownloadIds = ref.watch(queuedDownloadIdsProvider).toSet();
     final cachedIds =
@@ -599,18 +603,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     Widget buildComicCard(Comic comic) {
       final isSelected = _selectedIds.contains(comic.id);
-      return ComicCard(
-        title: comic.title,
-        progress: comicProgress(comic),
-        isMissing: comic.isMissing,
+      return _LiveComicCard(
+        comic: comic,
         isSelected: isSelected,
         isDownloading: downloadingIds.contains(comic.id),
-        downloadProgress: downloadProgressMap[comic.id],
         isScanning: _isOnline && scanningIds.contains(comic.id),
-        scanStage: scanStatusMap[comic.id],
         isDownloadQueued: queuedDownloadIds.contains(comic.id),
         isDownloaded: cachedIds.contains(comic.id),
-        coverWidget: buildCoverWidget(comic),
         onTap: () async {
           if (_selectedIds.isNotEmpty) {
             _toggleSelected(comic.id);
@@ -1055,6 +1054,55 @@ class _NameInputDialogState extends State<_NameInputDialog> {
           child: Text(widget.actionLabel),
         ),
       ],
+    );
+  }
+}
+
+/// Scopes download progress and scan stage rebuilds to a single [ComicCard]
+/// so background ticks never repaint all 7 Home screen sections.
+class _LiveComicCard extends ConsumerWidget {
+  const _LiveComicCard({
+    required this.comic,
+    required this.isSelected,
+    required this.isDownloading,
+    required this.isScanning,
+    required this.isDownloadQueued,
+    required this.isDownloaded,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final Comic comic;
+  final bool isSelected;
+  final bool isDownloading;
+  final bool isScanning;
+  final bool isDownloadQueued;
+  final bool isDownloaded;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final downloadProgress = isDownloading
+        ? ref.watch(downloadProgressProvider.select((m) => m[comic.id]))
+        : null;
+    final scanStage = isScanning
+        ? ref.watch(scanStatusProvider.select((m) => m[comic.id]))
+        : null;
+    return ComicCard(
+      title: comic.title,
+      progress: comicProgress(comic),
+      isMissing: comic.isMissing,
+      isSelected: isSelected,
+      isDownloading: isDownloading,
+      downloadProgress: downloadProgress,
+      isScanning: isScanning,
+      scanStage: scanStage,
+      isDownloadQueued: isDownloadQueued,
+      isDownloaded: isDownloaded,
+      coverWidget: buildCoverWidget(comic),
+      onTap: onTap,
+      onLongPress: onLongPress,
     );
   }
 }

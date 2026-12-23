@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:skaldfold/core/archive/comic_archive.dart';
@@ -56,6 +55,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   ComicArchive? _archive;
   List<String> _pageEntries = const [];
+  static const int _kMaxCachedPages = 8;
   final Map<int, Uint8List> _pageCache = {};
   Future<void> _extractQueue = Future<void>.value();
   late int _effectivePageCount;
@@ -136,11 +136,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             '/drive/v3/files/${comic.relativePathOrId}',
             {'alt': 'media', 'supportsAllDrives': 'true'},
           );
-          var response = await http.get(
-            uri,
-            headers: {'Authorization': 'Bearer $token'},
+          void updateDownloadStatus(double fraction) {
+            if (!mounted) {
+              return;
+            }
+            final pct = (fraction * 100).round();
+            setState(
+              () => _statusMessage =
+                  'Downloading comic from Google Drive... $pct%',
+            );
+          }
+
+          var dlResult = await web_store.downloadWebArchiveToIdb(
+            comicId: comic.id,
+            url: uri.toString(),
+            accessToken: token,
+            onProgress: updateDownloadStatus,
           );
-          if (response.statusCode == 401) {
+          if (dlResult.statusCode == 401) {
             await ref
                 .read(authControllerProvider.notifier)
                 .clearCachedGoogleAccessToken();
@@ -150,24 +163,31 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   forceRefresh: true,
                   interactive: true,
                 );
-            response = await http.get(
-              uri,
-              headers: {'Authorization': 'Bearer $token'},
+            dlResult = await web_store.downloadWebArchiveToIdb(
+              comicId: comic.id,
+              url: uri.toString(),
+              accessToken: token,
+              onProgress: updateDownloadStatus,
             );
           }
-          if (response.statusCode < 200 || response.statusCode >= 300) {
-            throw GoogleDriveApiException(response.statusCode, response.body);
+          if (!dlResult.ok) {
+            throw GoogleDriveApiException(
+              dlResult.statusCode,
+              'Failed to download comic from Google Drive.',
+            );
           }
-          bytes = response.bodyBytes;
-          await web_store.saveWebArchive(comic.id, bytes);
           await db.into(db.cachedFiles).insertOnConflictUpdate(
                 CachedFilesCompanion.insert(
                   comicId: Value(comic.id),
                   localPath: 'idb://comic_${comic.id}',
-                  sizeBytes: bytes.length,
+                  sizeBytes: dlResult.sizeBytes,
                   lastOpenedAt: Value(DateTime.now().toUtc()),
                 ),
               );
+          bytes = await web_store.readWebArchive(comic.id);
+          if (bytes == null || bytes.isEmpty) {
+            throw StateError('Downloaded comic archive is empty.');
+          }
         }
 
         final format = detectArchiveFormat(comic.title, headerBytes: bytes);
@@ -345,9 +365,34 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     }
   }
 
+  void _cachePageBytes(int pageIndex, Uint8List bytes) {
+    _pageCache.remove(pageIndex);
+    _pageCache[pageIndex] = bytes;
+    while (_pageCache.length > _kMaxCachedPages) {
+      final oldestKey = _pageCache.keys.firstWhere(
+        (k) => (k - _currentPage).abs() > 2,
+        orElse: () => _pageCache.keys.first,
+      );
+      _pageCache.remove(oldestKey);
+    }
+  }
+
+  void _prefetchAdjacentPages(int anchorPage) {
+    for (final offset in const [1, 2]) {
+      final target = anchorPage + offset;
+      if (target >= 0 &&
+          target < _pageEntries.length &&
+          !_pageCache.containsKey(target)) {
+        _loadPageBytes(target).ignore();
+      }
+    }
+  }
+
   Future<Uint8List?> _loadPageBytes(int pageIndex) async {
     if (_pageCache.containsKey(pageIndex)) {
-      return _pageCache[pageIndex];
+      final hit = _pageCache.remove(pageIndex)!;
+      _pageCache[pageIndex] = hit;
+      return hit;
     }
     final archive = _archive;
     if (archive == null || pageIndex < 0 || pageIndex >= _pageEntries.length) {
@@ -359,11 +404,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     Uint8List? bytes;
     final current = previous.then((_) async {
       if (_pageCache.containsKey(pageIndex)) {
-        bytes = _pageCache[pageIndex];
+        final hit = _pageCache.remove(pageIndex)!;
+        _pageCache[pageIndex] = hit;
+        bytes = hit;
         return;
       }
       final extracted = await archive.readEntry(_pageEntries[pageIndex]);
-      _pageCache[pageIndex] = extracted;
+      _cachePageBytes(pageIndex, extracted);
       bytes = extracted;
     });
     _extractQueue = current.catchError((Object _) {});
@@ -478,6 +525,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                     final newPage = spreads[spreadIndex].first;
                     setState(() => _currentPage = newPage);
                     _persistProgress(newPage);
+                    _prefetchAdjacentPages(spreads[spreadIndex].last);
                   },
                   itemBuilder: (context, index) {
                     final pages = spreads[index];

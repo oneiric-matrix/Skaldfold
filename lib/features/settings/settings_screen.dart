@@ -9,6 +9,7 @@ import 'package:skaldfold/core/auth/auth_service.dart';
 import 'package:skaldfold/core/cloud/cloud_source.dart';
 import 'package:skaldfold/core/cloud/google_drive_client.dart';
 import 'package:skaldfold/core/permissions/storage_permissions.dart';
+import 'package:skaldfold/core/scanner/folder_scanner.dart';
 import 'package:skaldfold/core/state/library_providers.dart';
 import 'package:skaldfold/core/theme/panel_pop_theme.dart';
 import 'package:skaldfold/core/widgets/stitch_ui.dart';
@@ -420,22 +421,29 @@ class SettingsScreen extends ConsumerWidget {
       coversDir = null;
       tempDir = null;
     }
-    final res = await ref.read(libraryActionsProvider).rescanAllSources(
-          coversDirectory: coversDir,
-          tempDirectory: tempDir,
-          googleDriveClient: driveClient,
-          onScanningChanged: (comicId, isScanning) {
-            ref.read(scanningComicIdsProvider.notifier).update((s) {
-              final next = {...s};
-              if (isScanning) {
-                next.add(comicId);
-              } else {
-                next.remove(comicId);
-              }
-              return next;
-            });
-          },
-        );
+    ref.read(globalScanStateProvider.notifier).state = GlobalScanState.scanning;
+    ScanResult res;
+    try {
+      res = await ref.read(libraryActionsProvider).rescanAllSources(
+            coversDirectory: coversDir,
+            tempDirectory: tempDir,
+            googleDriveClient: driveClient,
+            onScanningChanged: (comicId, isScanning) {
+              ref.read(scanningComicIdsProvider.notifier).update((s) {
+                final next = {...s};
+                if (isScanning) {
+                  next.add(comicId);
+                } else {
+                  next.remove(comicId);
+                }
+                return next;
+              });
+            },
+          );
+    } finally {
+      ref.read(globalScanStateProvider.notifier).state =
+          GlobalScanState.complete;
+    }
     if (context.mounted) {
       final detail = res.errors.isNotEmpty
           ? '\n${res.errors.take(2).join('\n')}'

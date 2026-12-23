@@ -52,7 +52,7 @@ class GoogleDriveFolderClient implements CloudFolderClient {
         'pageSize': '1000',
         'supportsAllDrives': 'true',
         'includeItemsFromAllDrives': 'true',
-        'orderBy': 'folder,name',
+        if (folderId != 'sharedWithMe') 'orderBy': 'folder,name',
       };
       if (pageToken != null && pageToken.isNotEmpty) {
         params['pageToken'] = pageToken;

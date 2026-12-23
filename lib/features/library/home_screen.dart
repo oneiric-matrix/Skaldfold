@@ -214,7 +214,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final driveClient = GoogleDriveFolderClient(
       accessTokenProvider: () => ref
           .read(authControllerProvider.notifier)
-          .requireGoogleAccessToken(),
+          .requireGoogleAccessToken(interactive: false),
       onUnauthorized: () => ref
           .read(authControllerProvider.notifier)
           .clearCachedGoogleAccessToken(),
@@ -407,7 +407,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ? GoogleDriveFolderClient(
               accessTokenProvider: () => ref
                   .read(authControllerProvider.notifier)
-                  .requireGoogleAccessToken(),
+                  .requireGoogleAccessToken(interactive: !silent),
               onUnauthorized: () => ref
                   .read(authControllerProvider.notifier)
                   .clearCachedGoogleAccessToken(),

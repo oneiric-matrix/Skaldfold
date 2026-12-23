@@ -12,6 +12,8 @@ jspm_packages/
 .env.production.local
 *.pem
 *.key
+*.jks
+android/key.properties
 
 # Build & Compilation Outputs
 dist/
@@ -63,3 +65,18 @@ Thumbs.db
 
 # Antigravity agent scratch & cache
 .gemini/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+*.iml
+pubspec.overrides.yaml
+app.*.symbols
+app.*.map.json
+downloads/
+stitch_exports/
+

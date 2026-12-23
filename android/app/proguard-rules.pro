@@ -1,0 +1,5 @@
+-dontwarn org.slf4j.impl.**
+-dontwarn org.slf4j.**
+-keep class com.github.junrar.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class com.google.mlkit.** { *; }

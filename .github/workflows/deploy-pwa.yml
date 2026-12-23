@@ -1,0 +1,128 @@
+name: Deploy PWA (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - unit
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.1'
+          channel: stable
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Build Flutter Web PWA
+        run: flutter build web --release --base-href "/Skaldfold/" --no-web-resources-cdn
+
+      - name: Harden Service Worker Offline Fallback
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "build/web/flutter_service_worker.js";
+            let sw = fs.readFileSync(p, "utf8");
+            // 1. Pre-cache offline CanvasKit renderer, fonts (incl. bundled Roboto), DB & CBR WASM assets in CORE shell.
+            sw = sw.replace(
+              "\"assets/FontManifest.json\"];",
+              "\"assets/FontManifest.json\",\"assets/AssetManifest.bin\",\"assets/fonts/MaterialIcons-Regular.otf\",\"assets/packages/cupertino_icons/assets/CupertinoIcons.ttf\",\"assets/assets/fonts/roboto-regular.ttf\",\"assets/assets/fonts/roboto-medium.ttf\",\"assets/assets/fonts/roboto-bold.ttf\",\"assets/shaders/ink_sparkle.frag\",\"canvaskit/canvaskit.js\",\"canvaskit/canvaskit.wasm\",\"sql-wasm.js\",\"sql-wasm.wasm\",\"unrar/node-unrar-js.mjs\",\"unrar/unrar-worker.js\",\"unrar/unrar.wasm\"];"
+            );
+            // 2. Cache Google Fonts fetched while online so Stitch fonts stay available offline too,
+            //    and serve cached index.html for ANY navigation request (handles offline refresh & back/deep routes).
+            const methodRe = /if \(event\.request\.method !== \x27GET\x27\) \{\r?\n\s*return;\r?\n\s*\}/;
+            const navAndFontHandler = [
+              "if (event.request.method !== \x27GET\x27) {",
+              "    return;",
+              "  }",
+              "  if (event.request.mode === \x27navigate\x27) {",
+              "    return onlineFirst(event);",
+              "  }",
+              "  if (event.request.url.startsWith(\x27https://fonts.gstatic.com/\x27) || event.request.url.startsWith(\x27https://fonts.googleapis.com/\x27)) {",
+              "    event.respondWith(caches.open(CACHE_NAME).then((cache) => {",
+              "      return cache.match(event.request).then((cached) => {",
+              "        if (cached) return cached;",
+              "        return fetch(event.request).then((resp) => {",
+              "          if (resp && (resp.ok || resp.type === \x27opaque\x27)) {",
+              "            cache.put(event.request, resp.clone());",
+              "          }",
+              "          return resp;",
+              "        });",
+              "      });",
+              "    }));",
+              "    return;",
+              "  }"
+            ].join("\n");
+            if (!methodRe.test(sw)) {
+              throw new Error("Could not locate GET guard in flutter_service_worker.js");
+            }
+            sw = sw.replace(methodRe, navAndFontHandler);
+            // 2. Strip GitHub Pages subpath "/Skaldfold/" when computing RESOURCES key.
+            //    Without this, every request key starts with "Skaldfold/" and misses RESOURCES!
+            const keyRe = /var key = event\.request\.url\.substring\(origin\.length \+ 1\);/;
+            const keyReplacement = [
+              "var key = event.request.url.substring(origin.length + 1);",
+              "  if (key.startsWith(\"Skaldfold/\")) {",
+              "    key = key.substring(\"Skaldfold/\".length);",
+              "  }",
+              "  if (key === \"Skaldfold\") {",
+              "    key = \"\";",
+              "  }"
+            ].join("\n");
+            if (!keyRe.test(sw)) {
+              throw new Error("Could not locate fetch key calculation in flutter_service_worker.js");
+            }
+            sw = sw.replace(keyRe, keyReplacement);
+            // 3. Also route index.html through onlineFirst with offline fallback.
+            const idxRe = /if \(key == \x27\/\x27\) \{/;
+            if (!idxRe.test(sw)) {
+              throw new Error("Could not locate index.html route check in flutter_service_worker.js");
+            }
+            sw = sw.replace(idxRe, "if (key == \x27/\x27 || key == \x27index.html\x27) {");
+            // 4. Fall back to cached index.html when navigating offline to "/" or any deep route.
+            const re = /return cache\.match\(event\.request\)\.then\(\(response\) => \{\r?\n\s*if \(response != null\) \{\r?\n\s*return response;\r?\n\s*\}\r?\n\s*throw error;\r?\n\s*\}\);/;
+            const replacement = "return cache.match(event.request, {ignoreSearch: true}).then((response) => {\n          if (response != null) {\n            return response;\n          }\n          return cache.match(\"index.html\").then((fallback) => {\n            if (fallback != null) {\n              return fallback;\n            }\n            throw error;\n          });\n        });";
+            if (!re.test(sw)) {
+              throw new Error("Could not locate onlineFirst fallback block in flutter_service_worker.js");
+            }
+            sw = sw.replace(re, replacement);
+            fs.writeFileSync(p, sw, "utf8");
+            console.log("Patched flutter_service_worker.js with /Skaldfold/ base-path stripping and offline fallback.");
+          '
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

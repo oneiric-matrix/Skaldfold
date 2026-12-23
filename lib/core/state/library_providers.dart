@@ -244,6 +244,10 @@ class LibraryActions {
     var added = 0;
     var missing = 0;
     final errors = <String>[];
+    final driveEntryNames = <int, Map<String, String>>{};
+    final driveSources = <ComicSource>[];
+
+    // Phase 1: Reconcile ALL added folders and sub-folders first.
     for (final source in sources) {
       if (source.kind == SourceKind.local) {
         final res = await scanner.scanLocalSource(
@@ -260,19 +264,37 @@ class LibraryActions {
           );
           continue;
         }
-        final res = await scanner.scanGoogleDriveSource(
+        final reconciled = await scanner.reconcileGoogleDriveSource(
           source,
           googleDriveClient,
+        );
+        added += reconciled.addedCount;
+        missing += reconciled.markedMissingCount;
+        errors.addAll(reconciled.errors);
+        driveEntryNames[source.id] = reconciled.entryNamesById;
+        driveSources.add(source);
+      }
+    }
+
+    // Phase 2: Sequentially scan metadata & cover for all pending Drive comics
+    // whose scanCompleted flag is false.
+    var scannedPending = 0;
+    if (googleDriveClient != null) {
+      for (final source in driveSources) {
+        final pendingRes = await scanner.scanPendingGoogleDriveComics(
+          source,
+          googleDriveClient,
+          entryNamesById: driveEntryNames[source.id] ?? const {},
           onProgress: onProgress,
           onScanningChanged: onScanningChanged,
         );
-        added += res.addedOrUpdatedCount;
-        missing += res.markedMissingCount;
-        errors.addAll(res.errors);
+        scannedPending += pendingRes.scannedCount;
+        errors.addAll(pendingRes.errors);
       }
     }
+
     return ScanResult(
-      addedOrUpdatedCount: added,
+      addedOrUpdatedCount: scannedPending >= added ? scannedPending : added,
       markedMissingCount: missing,
       errors: errors,
     );

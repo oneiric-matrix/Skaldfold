@@ -533,6 +533,21 @@ class $ComicsTable extends Comics with TableInfo<$ComicsTable, Comic> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _scanCompletedMeta = const VerificationMeta(
+    'scanCompleted',
+  );
+  @override
+  late final GeneratedColumn<bool> scanCompleted = GeneratedColumn<bool>(
+    'scan_completed',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("scan_completed" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _currentPageMeta = const VerificationMeta(
     'currentPage',
   );
@@ -616,6 +631,7 @@ class $ComicsTable extends Comics with TableInfo<$ComicsTable, Comic> {
     pageCount,
     coverPath,
     isMissing,
+    scanCompleted,
     currentPage,
     isCompleted,
     readingDirection,
@@ -702,6 +718,15 @@ class $ComicsTable extends Comics with TableInfo<$ComicsTable, Comic> {
       context.handle(
         _isMissingMeta,
         isMissing.isAcceptableOrUnknown(data['is_missing']!, _isMissingMeta),
+      );
+    }
+    if (data.containsKey('scan_completed')) {
+      context.handle(
+        _scanCompletedMeta,
+        scanCompleted.isAcceptableOrUnknown(
+          data['scan_completed']!,
+          _scanCompletedMeta,
+        ),
       );
     }
     if (data.containsKey('current_page')) {
@@ -796,6 +821,10 @@ class $ComicsTable extends Comics with TableInfo<$ComicsTable, Comic> {
         DriftSqlType.bool,
         data['${effectivePrefix}is_missing'],
       )!,
+      scanCompleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}scan_completed'],
+      )!,
       currentPage: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}current_page'],
@@ -851,6 +880,7 @@ class Comic extends DataClass implements Insertable<Comic> {
   final int pageCount;
   final String? coverPath;
   final bool isMissing;
+  final bool scanCompleted;
   final int currentPage;
   final bool isCompleted;
   final ReadingDirection? readingDirection;
@@ -868,6 +898,7 @@ class Comic extends DataClass implements Insertable<Comic> {
     required this.pageCount,
     this.coverPath,
     required this.isMissing,
+    required this.scanCompleted,
     required this.currentPage,
     required this.isCompleted,
     this.readingDirection,
@@ -896,6 +927,7 @@ class Comic extends DataClass implements Insertable<Comic> {
       map['cover_path'] = Variable<String>(coverPath);
     }
     map['is_missing'] = Variable<bool>(isMissing);
+    map['scan_completed'] = Variable<bool>(scanCompleted);
     map['current_page'] = Variable<int>(currentPage);
     map['is_completed'] = Variable<bool>(isCompleted);
     if (!nullToAbsent || readingDirection != null) {
@@ -931,6 +963,7 @@ class Comic extends DataClass implements Insertable<Comic> {
           ? const Value.absent()
           : Value(coverPath),
       isMissing: Value(isMissing),
+      scanCompleted: Value(scanCompleted),
       currentPage: Value(currentPage),
       isCompleted: Value(isCompleted),
       readingDirection: readingDirection == null && nullToAbsent
@@ -960,6 +993,7 @@ class Comic extends DataClass implements Insertable<Comic> {
       pageCount: serializer.fromJson<int>(json['pageCount']),
       coverPath: serializer.fromJson<String?>(json['coverPath']),
       isMissing: serializer.fromJson<bool>(json['isMissing']),
+      scanCompleted: serializer.fromJson<bool>(json['scanCompleted']),
       currentPage: serializer.fromJson<int>(json['currentPage']),
       isCompleted: serializer.fromJson<bool>(json['isCompleted']),
       readingDirection: $ComicsTable.$converterreadingDirectionn.fromJson(
@@ -984,6 +1018,7 @@ class Comic extends DataClass implements Insertable<Comic> {
       'pageCount': serializer.toJson<int>(pageCount),
       'coverPath': serializer.toJson<String?>(coverPath),
       'isMissing': serializer.toJson<bool>(isMissing),
+      'scanCompleted': serializer.toJson<bool>(scanCompleted),
       'currentPage': serializer.toJson<int>(currentPage),
       'isCompleted': serializer.toJson<bool>(isCompleted),
       'readingDirection': serializer.toJson<String?>(
@@ -1006,6 +1041,7 @@ class Comic extends DataClass implements Insertable<Comic> {
     int? pageCount,
     Value<String?> coverPath = const Value.absent(),
     bool? isMissing,
+    bool? scanCompleted,
     int? currentPage,
     bool? isCompleted,
     Value<ReadingDirection?> readingDirection = const Value.absent(),
@@ -1023,6 +1059,7 @@ class Comic extends DataClass implements Insertable<Comic> {
     pageCount: pageCount ?? this.pageCount,
     coverPath: coverPath.present ? coverPath.value : this.coverPath,
     isMissing: isMissing ?? this.isMissing,
+    scanCompleted: scanCompleted ?? this.scanCompleted,
     currentPage: currentPage ?? this.currentPage,
     isCompleted: isCompleted ?? this.isCompleted,
     readingDirection: readingDirection.present
@@ -1048,6 +1085,9 @@ class Comic extends DataClass implements Insertable<Comic> {
       pageCount: data.pageCount.present ? data.pageCount.value : this.pageCount,
       coverPath: data.coverPath.present ? data.coverPath.value : this.coverPath,
       isMissing: data.isMissing.present ? data.isMissing.value : this.isMissing,
+      scanCompleted: data.scanCompleted.present
+          ? data.scanCompleted.value
+          : this.scanCompleted,
       currentPage: data.currentPage.present
           ? data.currentPage.value
           : this.currentPage,
@@ -1078,6 +1118,7 @@ class Comic extends DataClass implements Insertable<Comic> {
           ..write('pageCount: $pageCount, ')
           ..write('coverPath: $coverPath, ')
           ..write('isMissing: $isMissing, ')
+          ..write('scanCompleted: $scanCompleted, ')
           ..write('currentPage: $currentPage, ')
           ..write('isCompleted: $isCompleted, ')
           ..write('readingDirection: $readingDirection, ')
@@ -1100,6 +1141,7 @@ class Comic extends DataClass implements Insertable<Comic> {
     pageCount,
     coverPath,
     isMissing,
+    scanCompleted,
     currentPage,
     isCompleted,
     readingDirection,
@@ -1121,6 +1163,7 @@ class Comic extends DataClass implements Insertable<Comic> {
           other.pageCount == this.pageCount &&
           other.coverPath == this.coverPath &&
           other.isMissing == this.isMissing &&
+          other.scanCompleted == this.scanCompleted &&
           other.currentPage == this.currentPage &&
           other.isCompleted == this.isCompleted &&
           other.readingDirection == this.readingDirection &&
@@ -1140,6 +1183,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
   final Value<int> pageCount;
   final Value<String?> coverPath;
   final Value<bool> isMissing;
+  final Value<bool> scanCompleted;
   final Value<int> currentPage;
   final Value<bool> isCompleted;
   final Value<ReadingDirection?> readingDirection;
@@ -1157,6 +1201,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
     this.pageCount = const Value.absent(),
     this.coverPath = const Value.absent(),
     this.isMissing = const Value.absent(),
+    this.scanCompleted = const Value.absent(),
     this.currentPage = const Value.absent(),
     this.isCompleted = const Value.absent(),
     this.readingDirection = const Value.absent(),
@@ -1175,6 +1220,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
     this.pageCount = const Value.absent(),
     this.coverPath = const Value.absent(),
     this.isMissing = const Value.absent(),
+    this.scanCompleted = const Value.absent(),
     this.currentPage = const Value.absent(),
     this.isCompleted = const Value.absent(),
     this.readingDirection = const Value.absent(),
@@ -1195,6 +1241,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
     Expression<int>? pageCount,
     Expression<String>? coverPath,
     Expression<bool>? isMissing,
+    Expression<bool>? scanCompleted,
     Expression<int>? currentPage,
     Expression<bool>? isCompleted,
     Expression<String>? readingDirection,
@@ -1213,6 +1260,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
       if (pageCount != null) 'page_count': pageCount,
       if (coverPath != null) 'cover_path': coverPath,
       if (isMissing != null) 'is_missing': isMissing,
+      if (scanCompleted != null) 'scan_completed': scanCompleted,
       if (currentPage != null) 'current_page': currentPage,
       if (isCompleted != null) 'is_completed': isCompleted,
       if (readingDirection != null) 'reading_direction': readingDirection,
@@ -1233,6 +1281,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
     Value<int>? pageCount,
     Value<String?>? coverPath,
     Value<bool>? isMissing,
+    Value<bool>? scanCompleted,
     Value<int>? currentPage,
     Value<bool>? isCompleted,
     Value<ReadingDirection?>? readingDirection,
@@ -1251,6 +1300,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
       pageCount: pageCount ?? this.pageCount,
       coverPath: coverPath ?? this.coverPath,
       isMissing: isMissing ?? this.isMissing,
+      scanCompleted: scanCompleted ?? this.scanCompleted,
       currentPage: currentPage ?? this.currentPage,
       isCompleted: isCompleted ?? this.isCompleted,
       readingDirection: readingDirection ?? this.readingDirection,
@@ -1293,6 +1343,9 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
     if (isMissing.present) {
       map['is_missing'] = Variable<bool>(isMissing.value);
     }
+    if (scanCompleted.present) {
+      map['scan_completed'] = Variable<bool>(scanCompleted.value);
+    }
     if (currentPage.present) {
       map['current_page'] = Variable<int>(currentPage.value);
     }
@@ -1329,6 +1382,7 @@ class ComicsCompanion extends UpdateCompanion<Comic> {
           ..write('pageCount: $pageCount, ')
           ..write('coverPath: $coverPath, ')
           ..write('isMissing: $isMissing, ')
+          ..write('scanCompleted: $scanCompleted, ')
           ..write('currentPage: $currentPage, ')
           ..write('isCompleted: $isCompleted, ')
           ..write('readingDirection: $readingDirection, ')
@@ -3134,6 +3188,7 @@ typedef $$ComicsTableCreateCompanionBuilder =
       Value<int> pageCount,
       Value<String?> coverPath,
       Value<bool> isMissing,
+      Value<bool> scanCompleted,
       Value<int> currentPage,
       Value<bool> isCompleted,
       Value<ReadingDirection?> readingDirection,
@@ -3153,6 +3208,7 @@ typedef $$ComicsTableUpdateCompanionBuilder =
       Value<int> pageCount,
       Value<String?> coverPath,
       Value<bool> isMissing,
+      Value<bool> scanCompleted,
       Value<int> currentPage,
       Value<bool> isCompleted,
       Value<ReadingDirection?> readingDirection,
@@ -3292,6 +3348,11 @@ class $$ComicsTableFilterComposer
 
   ColumnFilters<bool> get isMissing => $composableBuilder(
     column: $table.isMissing,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get scanCompleted => $composableBuilder(
+    column: $table.scanCompleted,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3479,6 +3540,11 @@ class $$ComicsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get scanCompleted => $composableBuilder(
+    column: $table.scanCompleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get currentPage => $composableBuilder(
     column: $table.currentPage,
     builder: (column) => ColumnOrderings(column),
@@ -3572,6 +3638,11 @@ class $$ComicsTableAnnotationComposer
 
   GeneratedColumn<bool> get isMissing =>
       $composableBuilder(column: $table.isMissing, builder: (column) => column);
+
+  GeneratedColumn<bool> get scanCompleted => $composableBuilder(
+    column: $table.scanCompleted,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get currentPage => $composableBuilder(
     column: $table.currentPage,
@@ -3742,6 +3813,7 @@ class $$ComicsTableTableManager
                 Value<int> pageCount = const Value.absent(),
                 Value<String?> coverPath = const Value.absent(),
                 Value<bool> isMissing = const Value.absent(),
+                Value<bool> scanCompleted = const Value.absent(),
                 Value<int> currentPage = const Value.absent(),
                 Value<bool> isCompleted = const Value.absent(),
                 Value<ReadingDirection?> readingDirection =
@@ -3760,6 +3832,7 @@ class $$ComicsTableTableManager
                 pageCount: pageCount,
                 coverPath: coverPath,
                 isMissing: isMissing,
+                scanCompleted: scanCompleted,
                 currentPage: currentPage,
                 isCompleted: isCompleted,
                 readingDirection: readingDirection,
@@ -3779,6 +3852,7 @@ class $$ComicsTableTableManager
                 Value<int> pageCount = const Value.absent(),
                 Value<String?> coverPath = const Value.absent(),
                 Value<bool> isMissing = const Value.absent(),
+                Value<bool> scanCompleted = const Value.absent(),
                 Value<int> currentPage = const Value.absent(),
                 Value<bool> isCompleted = const Value.absent(),
                 Value<ReadingDirection?> readingDirection =
@@ -3797,6 +3871,7 @@ class $$ComicsTableTableManager
                 pageCount: pageCount,
                 coverPath: coverPath,
                 isMissing: isMissing,
+                scanCompleted: scanCompleted,
                 currentPage: currentPage,
                 isCompleted: isCompleted,
                 readingDirection: readingDirection,

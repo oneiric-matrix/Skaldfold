@@ -227,6 +227,7 @@ class FolderScanner {
         issueNumber: info?.number ?? parsedName.issueNumber,
         pageCount: pageCount,
         coverPath: coverPath,
+        scanCompleted: true,
         now: timestamp,
       );
     } finally {
@@ -308,23 +309,29 @@ class FolderScanner {
     );
   }
 
-  /// Recursively scans a Google Drive folder using [client]. For every comic
-  /// found, downloads it to a temp file in parallel, extracts the cover (first
-  /// page / 4-tier selector), page count, and `ComicInfo.xml`, runs on-device
-  /// OCR on the cover to infer the author, and deletes the temp archive so it
-  /// is reloaded lazily when read.
-  Future<ScanResult> scanGoogleDriveSource(
+  /// Phase 1 (reconcile): lists every comic across [source] and all its
+  /// sub-folders, inserts newly discovered comics as pending scan
+  /// (`scanCompleted = false`), leaves existing present comics untouched
+  /// (only clearing `isMissing` if previously missing), and immediately greys
+  /// out comics no longer in the folder that are not downloaded.
+  ///
+  /// Returns `(newCount, markedMissingCount, errors, entryNamesById)`.
+  Future<
+      ({
+        int addedCount,
+        int markedMissingCount,
+        List<String> errors,
+        Map<String, String> entryNamesById,
+      })> reconcileGoogleDriveSource(
     ComicSource source,
     CloudFolderClient client, {
     DateTime? now,
-    ScanProgressCallback? onProgress,
-    void Function(int comicId, bool isScanning)? onScanningChanged,
   }) async {
     final timestamp = now ?? DateTime.now().toUtc();
     final seenIds = <String>{};
     final errors = <String>[];
     final comicEntries = <CloudEntry>[];
-    var addedOrUpdated = 0;
+    final entryNamesById = <String, String>{};
 
     final queue = <String>[source.uriOrId];
     final visitedFolders = <String>{};
@@ -349,199 +356,46 @@ class FolderScanner {
         } else if (isSupportedComicFile(entry.name)) {
           if (seenIds.add(entry.id)) {
             comicEntries.add(entry);
+            entryNamesById[entry.id] = entry.name;
           }
         }
       }
     }
 
-    if (kIsWeb) {
-      // Phase 1: Upsert every comic immediately so all titles & SCAN badges
-      // appear on Home right away instead of trickling in one by one.
-      final queuedEntries = <({CloudEntry entry, int comicId})>[];
-      for (final entry in comicEntries) {
+    final existingRows = await (database.select(database.comics)
+          ..where((t) => t.sourceId.equals(source.id)))
+        .get();
+    final existingByKey = {
+      for (final row in existingRows) row.relativePathOrId: row,
+    };
+
+    var addedCount = 0;
+    for (final entry in comicEntries) {
+      final existing = existingByKey[entry.id];
+      if (existing == null) {
         final parsedName = parseComicFilename(entry.name);
         final fallbackTitle = deriveTitleFromFilename(entry.name);
-        final comicId = await database.upsertComicFromScan(
+        await database.upsertComicFromScan(
           sourceId: source.id,
           relativePathOrId: entry.id,
           title: fallbackTitle,
           issueNumber: parsedName.issueNumber,
+          scanCompleted: false,
           now: timestamp,
         );
-        queuedEntries.add((entry: entry, comicId: comicId));
-        onScanningChanged?.call(comicId, true);
+        addedCount++;
+      } else if (existing.isMissing) {
+        // Restore visibility if the comic reappeared in the folder without
+        // touching its metadata or scanCompleted flag.
+        await (database.update(database.comics)
+              ..where((t) => t.id.equals(existing.id)))
+            .write(
+          ComicsCompanion(
+            isMissing: const Value(false),
+            updatedAt: Value(timestamp),
+          ),
+        );
       }
-
-      // Phase 2: Run 4x parallel cover extraction (4 MB Range fetch first,
-      // full-file fallback only if needed) and non-blocking metadata lookup.
-      var completed = 0;
-      await _runBoundedPool<({CloudEntry entry, int comicId})>(
-        queuedEntries,
-        concurrency: 4,
-        worker: (item) async {
-          final entry = item.entry;
-          final comicId = item.comicId;
-          final parsedName = parseComicFilename(entry.name);
-          final fallbackTitle = deriveTitleFromFilename(entry.name);
-          String? author;
-
-          Future<void> fetchMetadata() async {
-            if (metadataLookup == null) {
-              return;
-            }
-            try {
-              final enriched = await metadataLookup!.lookup(parsedName);
-              author = enriched?.author;
-              if (author != null) {
-                await database.upsertComicFromScan(
-                  sourceId: source.id,
-                  relativePathOrId: entry.id,
-                  title: fallbackTitle,
-                  author: author,
-                  issueNumber: parsedName.issueNumber,
-                  now: timestamp,
-                );
-              }
-            } on Object {
-              // Best-effort metadata lookup on Web.
-            }
-          }
-
-          Future<void> fetchCover() async {
-            final existing = await (database.select(database.comics)
-                  ..where((t) => t.id.equals(comicId)))
-                .getSingleOrNull();
-            final hasCover =
-                existing?.coverPath != null && existing!.coverPath!.isNotEmpty;
-            if (hasCover) {
-              return;
-            }
-            Uint8List? bytes = await web_store.readWebArchive(comicId);
-            if (bytes != null && bytes.isNotEmpty) {
-              await extractAndSaveWebCover(
-                db: database,
-                sourceId: source.id,
-                comicId: comicId,
-                relativePathOrId: entry.id,
-                fallbackTitle: fallbackTitle,
-                bytes: bytes,
-                existingAuthor: author ?? existing?.author,
-                existingIssueNumber: parsedName.issueNumber,
-                now: timestamp,
-              );
-              return;
-            }
-            if (client is GoogleDriveFolderClient) {
-              // Optimization #1: Fetch only first 4 MB for fast cover extraction.
-              bool gotCover = false;
-              try {
-                final rangeRaw = await client.downloadRange(
-                  entry.id,
-                  startByte: 0,
-                  endByte: 4 * 1024 * 1024 - 1,
-                );
-                if (rangeRaw.isNotEmpty) {
-                  await extractAndSaveWebCover(
-                    db: database,
-                    sourceId: source.id,
-                    comicId: comicId,
-                    relativePathOrId: entry.id,
-                    fallbackTitle: fallbackTitle,
-                    bytes: Uint8List.fromList(rangeRaw),
-                    existingAuthor: author ?? existing?.author,
-                    existingIssueNumber: parsedName.issueNumber,
-                    now: timestamp,
-                  );
-                  final updated = await (database.select(database.comics)
-                        ..where((t) => t.id.equals(comicId)))
-                      .getSingleOrNull();
-                  gotCover = updated?.coverPath != null &&
-                      updated!.coverPath!.isNotEmpty;
-                }
-              } on Object {
-                gotCover = false;
-              }
-              if (!gotCover) {
-                final fullRaw = await client.downloadBytes(entry.id);
-                if (fullRaw.isNotEmpty) {
-                  await extractAndSaveWebCover(
-                    db: database,
-                    sourceId: source.id,
-                    comicId: comicId,
-                    relativePathOrId: entry.id,
-                    fallbackTitle: fallbackTitle,
-                    bytes: Uint8List.fromList(fullRaw),
-                    existingAuthor: author ?? existing?.author,
-                    existingIssueNumber: parsedName.issueNumber,
-                    now: timestamp,
-                  );
-                }
-              }
-            }
-          }
-
-          try {
-            await Future.wait([fetchMetadata(), fetchCover()]);
-          } on Object {
-            // Keep scanning remaining comics even if one cover fails.
-          } finally {
-            onScanningChanged?.call(comicId, false);
-          }
-          addedOrUpdated++;
-          completed++;
-          onProgress?.call(completed, comicEntries.length, fallbackTitle);
-        },
-      );
-    } else {
-      final tmpDir = _resolveTempDirectory();
-      await tmpDir.create(recursive: true);
-
-      var completed = 0;
-      await _runBoundedPool<CloudEntry>(
-        comicEntries,
-        concurrency: maxConcurrency,
-        worker: (entry) async {
-          final ext = p.extension(entry.name).toLowerCase();
-          final tempFile = File(
-            p.join(tmpDir.path, 'scan_${source.id}_${entry.id.hashCode.abs()}$ext'),
-          );
-          final parsedName = parseComicFilename(entry.name);
-          final fallbackTitle = deriveTitleFromFilename(entry.name);
-
-          try {
-            await client.downloadFile(entry.id, tempFile);
-            await _indexArchiveFile(
-              sourceId: source.id,
-              relativeKey: entry.id,
-              filePath: tempFile.path,
-              displayName: entry.name,
-              timestamp: timestamp,
-            );
-            addedOrUpdated++;
-          } on Object catch (e) {
-            errors.add('${entry.name}: $e');
-            // Keep the comic indexed even if download/extraction failed.
-            await database.upsertComicFromScan(
-              sourceId: source.id,
-              relativePathOrId: entry.id,
-              title: fallbackTitle,
-              issueNumber: parsedName.issueNumber,
-              now: timestamp,
-            );
-            addedOrUpdated++;
-          } finally {
-            if (await tempFile.exists()) {
-              try {
-                await tempFile.delete();
-              } on Object {
-                // Best-effort cleanup of temporary archive.
-              }
-            }
-            completed++;
-            onProgress?.call(completed, comicEntries.length, fallbackTitle);
-          }
-        },
-      );
     }
 
     final markedMissing = errors.isNotEmpty && seenIds.isEmpty
@@ -558,10 +412,232 @@ class FolderScanner {
       ComicSourcesCompanion(lastScannedAt: Value(timestamp)),
     );
 
-    return ScanResult(
-      addedOrUpdatedCount: addedOrUpdated,
+    return (
+      addedCount: addedCount,
       markedMissingCount: markedMissing,
       errors: errors,
+      entryNamesById: entryNamesById,
+    );
+  }
+
+  /// Phase 2 (sequential scan): scans every non-missing comic belonging to
+  /// [source] whose `scanCompleted` flag is `false`, **one by one**, fetching
+  /// cover and metadata, and marks `scanCompleted = true` once each item
+  /// finishes.
+  Future<({int scannedCount, List<String> errors})>
+      scanPendingGoogleDriveComics(
+    ComicSource source,
+    CloudFolderClient client, {
+    Map<String, String> entryNamesById = const {},
+    DateTime? now,
+    ScanProgressCallback? onProgress,
+    void Function(int comicId, bool isScanning)? onScanningChanged,
+  }) async {
+    final timestamp = now ?? DateTime.now().toUtc();
+    final pending = await (database.select(database.comics)
+          ..where(
+            (t) =>
+                t.sourceId.equals(source.id) &
+                t.scanCompleted.equals(false) &
+                t.isMissing.equals(false),
+          )
+          ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+        .get();
+
+    final errors = <String>[];
+    if (pending.isEmpty) {
+      return (scannedCount: 0, errors: errors);
+    }
+
+    if (kIsWeb) {
+      var completed = 0;
+      for (final comic in pending) {
+        final comicId = comic.id;
+        final displayName =
+            entryNamesById[comic.relativePathOrId] ?? comic.title;
+        final parsedName = parseComicFilename(displayName);
+        final fallbackTitle = comic.title;
+        onScanningChanged?.call(comicId, true);
+
+        try {
+          String? author = comic.author;
+          final hasCover =
+              comic.coverPath != null && comic.coverPath!.isNotEmpty;
+
+          if (!hasCover) {
+            final cachedBytes = await web_store.readWebArchive(comicId);
+            if (cachedBytes != null && cachedBytes.isNotEmpty) {
+              await extractAndSaveWebCover(
+                db: database,
+                sourceId: source.id,
+                comicId: comicId,
+                relativePathOrId: comic.relativePathOrId,
+                fallbackTitle: fallbackTitle,
+                bytes: cachedBytes,
+                existingAuthor: author,
+                existingIssueNumber: comic.issueNumber ?? parsedName.issueNumber,
+                now: timestamp,
+              );
+            } else if (client is GoogleDriveFolderClient) {
+              bool gotCover = false;
+              try {
+                final rangeRaw = await client.downloadRange(
+                  comic.relativePathOrId,
+                  startByte: 0,
+                  endByte: 4 * 1024 * 1024 - 1,
+                );
+                if (rangeRaw.isNotEmpty) {
+                  await extractAndSaveWebCover(
+                    db: database,
+                    sourceId: source.id,
+                    comicId: comicId,
+                    relativePathOrId: comic.relativePathOrId,
+                    fallbackTitle: fallbackTitle,
+                    bytes: Uint8List.fromList(rangeRaw),
+                    existingAuthor: author,
+                    existingIssueNumber:
+                        comic.issueNumber ?? parsedName.issueNumber,
+                    now: timestamp,
+                  );
+                  final updated = await (database.select(database.comics)
+                        ..where((t) => t.id.equals(comicId)))
+                      .getSingleOrNull();
+                  gotCover = updated?.coverPath != null &&
+                      updated!.coverPath!.isNotEmpty;
+                }
+              } on Object {
+                gotCover = false;
+              }
+              if (!gotCover) {
+                final fullRaw =
+                    await client.downloadBytes(comic.relativePathOrId);
+                if (fullRaw.isNotEmpty) {
+                  await extractAndSaveWebCover(
+                    db: database,
+                    sourceId: source.id,
+                    comicId: comicId,
+                    relativePathOrId: comic.relativePathOrId,
+                    fallbackTitle: fallbackTitle,
+                    bytes: Uint8List.fromList(fullRaw),
+                    existingAuthor: author,
+                    existingIssueNumber:
+                        comic.issueNumber ?? parsedName.issueNumber,
+                    now: timestamp,
+                  );
+                }
+              }
+            }
+          }
+
+          final current = await (database.select(database.comics)
+                ..where((t) => t.id.equals(comicId)))
+              .getSingleOrNull();
+          author = current?.author ?? author;
+          if (author == null && metadataLookup != null) {
+            try {
+              final enriched = await metadataLookup!.lookup(parsedName);
+              if (enriched?.author != null) {
+                await database.upsertComicFromScan(
+                  sourceId: source.id,
+                  relativePathOrId: comic.relativePathOrId,
+                  title: current?.title ?? fallbackTitle,
+                  author: enriched!.author,
+                  issueNumber:
+                      current?.issueNumber ?? parsedName.issueNumber,
+                  now: timestamp,
+                );
+              }
+            } on Object {
+              // Best-effort metadata lookup on Web.
+            }
+          }
+        } on Object catch (e) {
+          errors.add('$displayName: $e');
+        } finally {
+          await database.markComicScanCompleted(comicId, now: timestamp);
+          onScanningChanged?.call(comicId, false);
+          completed++;
+          onProgress?.call(completed, pending.length, fallbackTitle);
+        }
+      }
+      return (scannedCount: completed, errors: errors);
+    } else {
+      final tmpDir = _resolveTempDirectory();
+      await tmpDir.create(recursive: true);
+
+      var completed = 0;
+      for (final comic in pending) {
+        final displayName =
+            entryNamesById[comic.relativePathOrId] ?? '${comic.title}.cbr';
+        final ext = p.extension(displayName).toLowerCase();
+        final tempFile = File(
+          p.join(
+            tmpDir.path,
+            'scan_${source.id}_${comic.relativePathOrId.hashCode.abs()}$ext',
+          ),
+        );
+        onScanningChanged?.call(comic.id, true);
+        try {
+          await client.downloadFile(comic.relativePathOrId, tempFile);
+          await _indexArchiveFile(
+            sourceId: source.id,
+            relativeKey: comic.relativePathOrId,
+            filePath: tempFile.path,
+            displayName: displayName,
+            timestamp: timestamp,
+          );
+        } on Object catch (e) {
+          errors.add('$displayName: $e');
+          await database.markComicScanCompleted(comic.id, now: timestamp);
+        } finally {
+          if (await tempFile.exists()) {
+            try {
+              await tempFile.delete();
+            } on Object {
+              // Best-effort cleanup of temporary archive.
+            }
+          }
+          onScanningChanged?.call(comic.id, false);
+          completed++;
+          onProgress?.call(completed, pending.length, comic.title);
+        }
+      }
+      return (scannedCount: completed, errors: errors);
+    }
+  }
+
+  /// Recursively scans a Google Drive folder using [client]: first reconciles
+  /// all folders & sub-folders (adding new comics with `scanCompleted = false`,
+  /// leaving existing present comics untouched, and greying out missing
+  /// non-downloaded comics), then scans every pending comic one by one for
+  /// metadata and cover.
+  Future<ScanResult> scanGoogleDriveSource(
+    ComicSource source,
+    CloudFolderClient client, {
+    DateTime? now,
+    ScanProgressCallback? onProgress,
+    void Function(int comicId, bool isScanning)? onScanningChanged,
+  }) async {
+    final timestamp = now ?? DateTime.now().toUtc();
+    final reconciled = await reconcileGoogleDriveSource(
+      source,
+      client,
+      now: timestamp,
+    );
+    final pendingResult = await scanPendingGoogleDriveComics(
+      source,
+      client,
+      entryNamesById: reconciled.entryNamesById,
+      now: timestamp,
+      onProgress: onProgress,
+      onScanningChanged: onScanningChanged,
+    );
+    return ScanResult(
+      addedOrUpdatedCount: pendingResult.scannedCount >= reconciled.addedCount
+          ? pendingResult.scannedCount
+          : reconciled.addedCount,
+      markedMissingCount: reconciled.markedMissingCount,
+      errors: [...reconciled.errors, ...pendingResult.errors],
     );
   }
 }

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+  <meta name="description" content="Skaldfold — Comic book reader for Android, iOS, and iPadOS.">
+  <meta name="theme-color" content="#0C1324">
+
+  <!-- Google Sign-In Web Client ID -->
+  <meta name="google-signin-client_id" content="965329914723-76t2jni2upc1nt560t9nltfask3hs3oc.apps.googleusercontent.com">
+
+  <!-- iOS / iPadOS PWA meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Skaldfold">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>Skaldfold</title>
+  <link rel="manifest" href="manifest.json">
+  <script src="sql-wasm.js"></script>
+  <script>
+    window.skaldfoldConnectivity = {
+      isOnline: function () { return navigator.onLine !== false; },
+      subscribe: function (callback) {
+        var onChange = function () { callback(navigator.onLine !== false); };
+        window.addEventListener('online', onChange);
+        window.addEventListener('offline', onChange);
+      }
+    };
+    window.skaldfoldUnrar = {
+      _worker: null,
+      _nextId: 1,
+      _pending: {},
+      _mod: null,
+      _wasm: null,
+      _lastBytes: null,
+      _lastByteLength: -1,
+      _ensureWorker: function () {
+        if (this._worker || typeof Worker === 'undefined') {
+          return this._worker;
+        }
+        try {
+          var w = new Worker('./unrar/unrar-worker.js', { type: 'module' });
+          var selfRef = this;
+          w.onmessage = function (e) {
+            var msg = e.data;
+            var entry = selfRef._pending[msg.id];
+            if (!entry) return;
+            delete selfRef._pending[msg.id];
+            if (msg.ok) entry.resolve(msg.result);
+            else entry.reject(new Error(msg.error));
+          };
+          w.onerror = function (e) {
+            var keys = Object.keys(selfRef._pending);
+            for (var i = 0; i < keys.length; i++) {
+              selfRef._pending[keys[i]].reject(new Error('Worker error'));
+              delete selfRef._pending[keys[i]];
+            }
+            selfRef._worker = null;
+            selfRef._lastBytes = null;
+            selfRef._lastByteLength = -1;
+          };
+          this._worker = w;
+        } catch (err) {
+          this._worker = null;
+        }
+        return this._worker;
+      },
+      _callWorker: function (cmd, bytes, entryName) {
+        var worker = this._ensureWorker();
+        if (!worker) return null;
+        var id = this._nextId++;
+        var selfRef = this;
+        var sameArchive =
+          bytes &&
+          this._lastBytes &&
+          bytes.byteLength === this._lastByteLength &&
+          bytes.byteOffset === this._lastBytes.byteOffset &&
+          bytes.buffer === this._lastBytes.buffer;
+        if (!sameArchive) {
+          this._lastBytes = bytes;
+          this._lastByteLength = bytes ? bytes.byteLength : -1;
+        }
+        return new Promise(function (resolve, reject) {
+          selfRef._pending[id] = { resolve: resolve, reject: reject };
+          worker.postMessage({
+            id: id,
+            cmd: cmd,
+            bytes: sameArchive ? null : bytes,
+            entryName: entryName
+          });
+        });
+      },
+      _ensureLoaded: async function () {
+        if (!this._mod) {
+          this._mod = await import('./unrar/node-unrar-js.mjs');
+        }
+        if (!this._wasm) {
+          var res = await fetch('./unrar/unrar.wasm');
+          this._wasm = await res.arrayBuffer();
+        }
+      },
+      listEntries: async function (bytes) {
+        var workerRes = this._callWorker('listEntries', bytes, null);
+        if (workerRes) return workerRes;
+        await this._ensureLoaded();
+        var data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        var extractor = await this._mod.createExtractorFromData({
+          wasmBinary: this._wasm.slice(0),
+          data: data
+        });
+        var list = extractor.getFileList();
+        var names = [];
+        for (var header of list.fileHeaders) {
+          if (!header.flags.directory) {
+            names.push(header.name.replace(/\\/g, '/'));
+          }
+        }
+        return names;
+      },
+      readEntry: async function (bytes, entryName) {
+        var workerRes = this._callWorker('readEntry', bytes, entryName);
+        if (workerRes) return workerRes;
+        await this._ensureLoaded();
+        var data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        var extractor = await this._mod.createExtractorFromData({
+          wasmBinary: this._wasm.slice(0),
+          data: data
+        });
+        var extracted = extractor.extract({ files: [entryName] });
+        for (var file of extracted.files) {
+          if (file.extraction) {
+            return file.extraction;
+          }
+        }
+        return null;
+      }
+    };
+  </script>
+  <script>
+    window.skaldfoldBlobStore = {
+      _open: function () {
+        return new Promise(function (resolve, reject) {
+          var req = indexedDB.open('skaldfold_comics_blobs', 1);
+          req.onupgradeneeded = function (e) {
+            var db = e.target.result;
+            if (!db.objectStoreNames.contains('archives')) {
+              db.createObjectStore('archives');
+            }
+          };
+          req.onsuccess = function (e) { resolve(e.target.result); };
+          req.onerror = function (e) { reject(e.target.error); };
+        });
+      },
+      put: async function (key, bytes) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readwrite');
+          tx.objectStore('archives').put(bytes, key);
+          tx.oncomplete = function () { db.close(); resolve(); };
+          tx.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      },
+      get: async function (key) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readonly');
+          var req = tx.objectStore('archives').get(key);
+          req.onsuccess = function () { db.close(); resolve(req.result || null); };
+          req.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      },
+      del: async function (key) {
+        var db = await this._open();
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('archives', 'readwrite');
+          tx.objectStore('archives').delete(key);
+          tx.oncomplete = function () { db.close(); resolve(); };
+          tx.onerror = function (e) { db.close(); reject(e.target.error); };
+        });
+      }
+    };
+  </script>
+</head>
+<body style="background-color: #0C1324;">
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

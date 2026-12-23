@@ -1,9 +1,9 @@
 <div align="center">
 
-# 🌟 Project Name
+# ᛊ Skaldfold
 
 <p align="center">
-  <strong>A concise, compelling one-line elevator pitch of what this project does.</strong>
+  <strong>A comic-book-themed `.cbr` &amp; `.cbz` reader for Android, iOS, and iPadOS with a Nordic rune aesthetic, offline-first library management, and zero-cost cross-device sync.</strong>
 </p>
 
 [![Branch Progression](https://img.shields.io/badge/git-dev%20%E2%86%92%20unit%20%E2%86%92%20main-blueviolet?style=for-the-badge&logo=git)](./docs/BRANCHING_GUIDE.md)
@@ -15,49 +15,39 @@
 
 </div>
 
-> [!NOTE]
-> **Template Explanation**: This README serves as the standardized blueprint for projects created from the **Oneiric Template**. Replace placeholder brackets `{{ ... }}` with your actual project specifics while preserving the clean structure and design badges.
-
----
-
 ## 💡 The Idea
 
 ### Overview
-> *Explain the core motivation, target audience, and business or architectural problem this project solves in 1–2 paragraphs.*
-
-**Example:**
-Modern cloud orchestration systems struggle with configuration drift and latency. **Project Name** introduces a deterministic, state-driven workflow engine that synchronizes distributed microservice configurations in real time with sub-millisecond propagation latency.
+**Skaldfold** brings a crisp, comic-book-inspired reading experience across **Android**, **iOS**, and **iPadOS**, defaulting to **dark mode** (with a Light/Dark toggle in Settings) and featuring a **Nordic rune** brand emblem. Users can organize comics from local folders, Google Drive, and iCloud Drive into a unified library with reading queues, reading lists, lazy offline caching, and **\$0/mo** cross-device sync.
 
 ### Key Highlights & Features
-* ⚡ **High-Throughput Processing**: Handles up to 100k events/sec with linear scale-out capability.
-* 🛡️ **Fault Tolerance & Resilience**: Built-in automatic circuit breaking and self-healing worker pools.
-* 🧩 **Modular Plugin Architecture**: Easily extendable with custom adapters and external connectors.
-* 🔍 **Real-Time Observability**: Native OpenTelemetry instrumentation with distributed tracing.
+* 📚 **Unified Library & Rescan**: Automatically scans linked folders on app load and on manual **Rescan**. Missing comics stay visible greyed out and non-interactive (preserving progress and list memberships) and auto-relink if restored.
+* 🗂️ **`.cbz` & `.cbr` (RAR4/RAR5) Support**: Equal first-class support with `ComicInfo.xml` metadata & cover extraction (`FrontCover` tag → cover filename match → natural-sorted first image → Nordic rune placeholder).
+* 📖 **Smooth Comic Reader**: LTR default with global/per-comic RTL (manga) toggle, single-page on phone and optional dual-page spread on iPad landscape, pinch-to-zoom, and single-tap overlay toggle for the back button.
+* ☁️ **In-App Cloud Folder Browsing & 2 GB LRU Cache**: Browse Google Drive folders in-app (and iCloud Drive via native Files picker on sideloaded builds). Cloud comics download lazily on first open and auto-evict least-recently-read files when exceeding the configurable cache limit (2 GB default).
+* 🔄 **Zero-Cost Sync (\$0/mo)**: Local-first SQLite combined with **LAN P2P (mDNS)** for same-Wi-Fi sync and **Google Drive `appDataFolder`** (`skaldfold-sync.json`) for async cross-device sync.
+* 📦 **Easy Testing Distribution**: GitHub Actions builds both an Android **`.apk`** and an unsigned iPadOS **`.ipa`** ready for **Sideloadly**.
 
 ---
 
 ## 🛠️ Tech Stack & Architecture
 
-> *List the languages, runtimes, primary frameworks, databases, and tooling used across the system.*
+| Component | Technology | Purpose |
+| :--- | :--- | :--- |
+| **App Framework** | Flutter (Dart 3.9 / Flutter 3.35.1) | Single codebase for Android, iOS & iPadOS with responsive phone/tablet UI |
+| **State Management** | Riverpod | Compile-safe reactive state for scans, downloads, sync & reader |
+| **Navigation** | `go_router` | Declarative routing with back-button rules & deep links |
+| **Local Database** | Drift (SQLite) | Local-first reactive store for library, progress, queues, lists & LRU cache |
+| **Archives** | `archive` (`.cbz`) + `libunrar` via Dart FFI (`.cbr`) | On-demand ZIP & RAR4/RAR5 extraction without loading full archives into RAM |
+| **Metadata** | `xml` (Dart) | `ComicInfo.xml` parsing for title, author, page count & cover hint |
+| **Cloud Storage** | Google Drive API v3 + iOS Files / iCloud | In-app Drive folder browser & Sideloadly-compatible iCloud picker |
+| **Sync (\$0/mo)** | Google Drive `appDataFolder` + mDNS (`bonsoir`) + local HTTP/WS | Async cloud snapshot + instant same-Wi-Fi P2P sync (LWW timestamps) |
+| **CI/CD** | GitHub Actions | Automated `flutter test`, Android `.apk` (Ubuntu), and unsigned `.ipa` (macOS) |
 
-| Component | Technology | Version | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Runtime / Language** | TypeScript / Node.js | `^20.x` | Core backend runtime and type safety |
-| **Framework** | Fastify | `^4.x` | Low-overhead HTTP API server |
-| **Data Store** | PostgreSQL | `^16.0` | Primary transactional relational database |
-| **Cache / Queue** | Redis | `^7.2` | Ephemeral caching and pub/sub message broker |
-| **Testing** | Vitest / Jest | `^2.x` | High-performance unit and integration testing |
-| **CI/CD** | GitHub Actions | `v4` | Automated linting, test suites, and branching gates |
-
-```
-┌─────────────────┐       ┌─────────────────┐       ┌─────────────────┐
-│   Client / UI   │ ────> │ Fastify Backend │ ────> │ PostgreSQL DB   │
-└─────────────────┘       └─────────────────┘       └─────────────────┘
-                                   │
-                                   ▼
-                          ┌─────────────────┐
-                          │   Redis Cache   │
-                          └─────────────────┘
+```text
+[Device A SQLite (Drift)]
+   ├── Same Wi-Fi?  ──► mDNS discovery (_skaldfold._tcp) ──► Direct P2P merge (LWW) ──► [Device B SQLite]
+   └── Apart / Cloud ──► Google Drive appDataFolder (skaldfold-sync.json) ◄──────────── [Device B SQLite]
 ```
 
 ---
@@ -67,108 +57,41 @@ Modern cloud orchestration systems struggle with configuration drift and latency
 This repository strictly enforces the **Oneiric Engineering Standards**:
 
 ### 1. Strict Branch Hierarchy
-```
+```text
 dev/* ──(Automated PR)──> unit ──(Manual)──> quality ──(Manual)──> integration ──(Manual)──> nightly ──(Manual)──> main
 ```
-* **Daily Development (`dev/*` $\rightarrow$ `unit`)**: Any change, bugfix, or feature branches as `dev/<task>` directly from `unit`. Upon passing unit tests and the 6-pillar code review, it merges into `unit` and the `dev/*` branch is deleted.
-* **Higher Environment Promotion (Manual Only)**: Merges from `unit` $\rightarrow$ `quality` $\rightarrow$ `integration` $\rightarrow$ `nightly` $\rightarrow$ `main` are **never automated**. They strictly require user confirmation before promotion.
-* **Branch Deletion**: Only temporary `dev/*` branches are deleted after merge. Long-lived branches are protected.
 * 📖 *Full details*: [`docs/BRANCHING_GUIDE.md`](./docs/BRANCHING_GUIDE.md)
 
 ### 2. Issue Lifecycle & Board Management
-* **Prefix Convention**: Every issue title begins with `[Gen]` (e.g. `[Gen][FEATURE]: Add user login`).
-* **Requirements First**: New features must be iteratively clarified with questions until 100% clear before issue logging.
-* **Bugs & RCA**: Bugs must be investigated with Root Cause Analysis (RCA) and suggested fix documented in the ticket.
-* **6-Stage Status Lifecycle**:
-  ```
-  Triaging ──> In Progress ──> In Review ──> Auto-Testing ──> Manual Testing ──> Done
-  ```
-  *(Note: Transition to **Done** is strictly manual by the user).*
+* Prefix every issue title with `[Gen]` (e.g., `[Gen][FEATURE]: ...`).
+* 6-stage lifecycle: `Triaging ──> In Progress ──> In Review ──> Auto-Testing ──> Manual Testing ──> Done`.
 * 📖 *Full details*: [`docs/ISSUE_LIFECYCLE.md`](./docs/ISSUE_LIFECYCLE.md)
 
-### 3. Unit Test Coverage Standard
-* **100% Logic Path Coverage**: Every logic file must have matching unit tests covering all conditional branches and fallbacks.
-* **Positive & Negative Scenarios**: Both valid execution paths and error boundaries/exceptions must be tested.
-* **PR Gate**: Merging into `unit` is blocked unless all unit tests pass in CI.
-
-### 4. Automated 6-Pillar Code Review
-Before any `dev/*` branch merges into `unit`, an automatic review checks:
-1. **Documentation**: Thorough docs for all added functionality.
-2. **Bug Search**: In-depth defect and edge case detection.
-3. **Security Analysis**: Injection, auth bypass, and secret vulnerability scanning.
-4. **Best Practices**: Clean code, idiomatic typing, and standards compliance.
-5. **Architecture**: Clean modular boundaries and structural alignment.
-6. **Performance**: Algorithmic complexity, memory profiling, and query efficiency.
-
-> **Issue Feedback Loop**: Any flagged concerns are documented directly on the GitHub issue, resolved on the branch, confirmed that fixes do not compromise functionality, and resolutions logged before advancing to `Auto-Testing`.
+### 3. Unit Test Coverage & 6-Pillar Code Review
+* 100% logic path coverage and automated 6-pillar review before merging `dev/*` into `unit`.
 
 ---
 
-## 🚀 How to Use & Get Started
+## 🚀 Getting Started
 
 ### Prerequisites
-* [Node.js](https://nodejs.org/) (`>= 20.x`)
+* [Flutter](https://docs.flutter.dev/get-started/install) (`>= 3.35.1`)
 * [Git](https://git-scm.com/)
-* [Docker](https://www.docker.com/) *(optional, for local database/cache dependencies)*
 
-### 1. Installation
-Clone the repository and install project dependencies:
-
+### Local Development
 ```bash
-git clone https://github.com/oneiric-matrix/oneiric-template.git
-cd oneiric-template
-npm install
+git clone https://github.com/oneiric-matrix/Skaldfold.git
+cd Skaldfold
+flutter pub get
+flutter analyze
+flutter test --coverage
+flutter run
 ```
 
-### 2. Environment Configuration
-Copy the template environment file and adjust your local parameters:
-
-```bash
-cp .env.example .env
-```
-
-```ini
-# .env sample configuration
-PORT=3000
-NODE_ENV=development
-DATABASE_URL=postgresql://user:password@localhost:5432/app_db
-REDIS_URL=redis://localhost:6379
-```
-
-### 3. Running Locally
-Start the development server with live reload:
-
-```bash
-npm run dev
-```
-
-### 4. Running Tests
-Run the comprehensive unit test suite:
-
-```bash
-# Run unit tests
-npm test
-
-# Run tests with coverage report
-npm test -- --coverage
-```
-
-### 5. Production Build
-Compile and bundle the application for production:
-
-```bash
-npm run build
-npm start
-```
-
----
-
-## 👥 Contributing & Community
-
-Contributions are governed by our issue templates and branch promotion pipeline:
-1. Review [`docs/ISSUE_LIFECYCLE.md`](./docs/ISSUE_LIFECYCLE.md) for how requirements and bugs are ingested.
-2. Ensure all changes are branched from `unit` as `dev/*`.
-3. Verify all unit tests pass locally before requesting a PR.
+### Building `.apk` & Unsigned `.ipa`
+Push a tag (`v*`) or trigger **Build APK & Unsigned IPA** manually in GitHub Actions to download:
+* `skaldfold-android-apk` → `app-release.apk` (install directly on Android)
+* `skaldfold-ios-ipa` → `Skaldfold-unsigned.ipa` (sideload onto iPad via **Sideloadly**)
 
 ---
 

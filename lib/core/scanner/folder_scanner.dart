@@ -575,23 +575,45 @@ class FolderScanner {
 
           if (!hasCover) {
             onScanStageChanged?.call(comicId, 'COVER');
-            final cachedBytes = await web_store.readWebArchive(comicId);
+            final headBytes = await web_store.readWebArchiveHead(
+              comicId,
+              4 * 1024 * 1024,
+            );
             if (!online() || skip(comicId)) {
               continue;
             }
-            if (cachedBytes != null && cachedBytes.isNotEmpty) {
+            if (headBytes != null && headBytes.isNotEmpty) {
               onScanStageChanged?.call(comicId, 'EXTRACT');
-              await extractAndSaveWebCover(
-                db: database,
-                sourceId: source.id,
-                comicId: comicId,
-                relativePathOrId: comic.relativePathOrId,
-                fallbackTitle: fallbackTitle,
-                bytes: cachedBytes,
-                existingAuthor: author,
-                existingIssueNumber: comic.issueNumber ?? parsedName.issueNumber,
-                now: timestamp,
-              );
+              final miniRar = tryTruncateRar4ToFirstImage(headBytes);
+              if (miniRar != null) {
+                await extractAndSaveWebCover(
+                  db: database,
+                  sourceId: source.id,
+                  comicId: comicId,
+                  relativePathOrId: comic.relativePathOrId,
+                  fallbackTitle: fallbackTitle,
+                  bytes: miniRar,
+                  existingAuthor: author,
+                  existingIssueNumber:
+                      comic.issueNumber ?? parsedName.issueNumber,
+                  isPartialRange: true,
+                  now: timestamp,
+                );
+              } else if (headBytes.length < 4 * 1024 * 1024) {
+                // Full archive fits inside the 4 MB head read.
+                await extractAndSaveWebCover(
+                  db: database,
+                  sourceId: source.id,
+                  comicId: comicId,
+                  relativePathOrId: comic.relativePathOrId,
+                  fallbackTitle: fallbackTitle,
+                  bytes: headBytes,
+                  existingAuthor: author,
+                  existingIssueNumber:
+                      comic.issueNumber ?? parsedName.issueNumber,
+                  now: timestamp,
+                );
+              }
             } else if (client is GoogleDriveFolderClient) {
               bool gotCover = false;
               try {

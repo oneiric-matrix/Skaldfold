@@ -25,6 +25,11 @@ const List<String> kGoogleDriveScopes = [
 
 enum AuthProviderKind { local, google, apple }
 
+/// Local cache duration requested for persisted Google access tokens.
+/// Note: Google's servers still expire browser access tokens after ~1 hour;
+/// Drive API 401 responses trigger an automatic refresh transparently.
+const Duration kGoogleAccessTokenCacheTtl = Duration(days: 7);
+
 /// Active signed-in session state.
 class AuthSession {
   const AuthSession({
@@ -32,20 +37,39 @@ class AuthSession {
     required this.email,
     required this.provider,
     this.googleAccessToken,
+    this.googleAccessTokenExpiresAt,
   });
 
   final String username;
   final String email;
   final AuthProviderKind provider;
   final String? googleAccessToken;
+  final DateTime? googleAccessTokenExpiresAt;
 
   bool get isGoogleLinked =>
       provider == AuthProviderKind.google || googleAccessToken != null;
+
+  bool get hasValidCachedGoogleToken {
+    final token = googleAccessToken;
+    if (token == null || token.isEmpty) {
+      return false;
+    }
+    final expiry = googleAccessTokenExpiresAt;
+    if (expiry == null) {
+      return true;
+    }
+    return DateTime.now().toUtc().isBefore(expiry);
+  }
 
   Map<String, dynamic> toJson() => {
         'username': username,
         'email': email,
         'provider': provider.name,
+        if (googleAccessToken != null && googleAccessToken!.isNotEmpty)
+          'googleAccessToken': googleAccessToken,
+        if (googleAccessTokenExpiresAt != null)
+          'googleAccessTokenExpiresAt':
+              googleAccessTokenExpiresAt!.toUtc().toIso8601String(),
       };
 
   static AuthSession? fromJson(String? raw) {
@@ -59,10 +83,19 @@ class AuthSession {
         (p) => p.name == providerName,
         orElse: () => AuthProviderKind.local,
       );
+      final rawToken = map['googleAccessToken'] as String?;
+      final rawExpiry = map['googleAccessTokenExpiresAt'] as String?;
+      final expiry =
+          rawExpiry != null ? DateTime.tryParse(rawExpiry)?.toUtc() : null;
+      final tokenStillValid = rawToken != null &&
+          rawToken.isNotEmpty &&
+          (expiry == null || DateTime.now().toUtc().isBefore(expiry));
       return AuthSession(
         username: map['username'] as String? ?? '',
         email: map['email'] as String? ?? '',
         provider: provider,
+        googleAccessToken: tokenStillValid ? rawToken : null,
+        googleAccessTokenExpiresAt: tokenStillValid ? expiry : null,
       );
     } on Object {
       return null;
@@ -141,6 +174,9 @@ class AuthController extends StateNotifier<AuthSession?> {
       email: account.email,
       provider: AuthProviderKind.google,
       googleAccessToken: accessToken,
+      googleAccessTokenExpiresAt: accessToken != null
+          ? DateTime.now().toUtc().add(kGoogleAccessTokenCacheTtl)
+          : null,
     );
     await _persistSession(session);
     state = session;
@@ -288,29 +324,49 @@ class AuthController extends StateNotifier<AuthSession?> {
     }
   }
 
-  /// Returns a fresh Google OAuth access token for Drive API v3 calls.
-  Future<String> requireGoogleAccessToken() async {
-    final existing = state?.googleAccessToken;
-    if (existing != null && existing.isNotEmpty) {
-      return existing;
+  /// Clears any locally cached Google access token (e.g. after a 401 response
+  /// from Google Drive) so the next request fetches a fresh token.
+  Future<void> clearCachedGoogleAccessToken() async {
+    final current = state;
+    if (current == null) {
+      return;
+    }
+    final cleared = AuthSession(
+      username: current.username,
+      email: current.email,
+      provider: current.provider,
+    );
+    await _persistSession(cleared);
+    state = cleared;
+  }
+
+  /// Returns a cached (up to 7-day local TTL) or fresh Google OAuth access
+  /// token for Drive API v3 calls.
+  Future<String> requireGoogleAccessToken({bool forceRefresh = false}) async {
+    if (!forceRefresh && state?.hasValidCachedGoogleToken == true) {
+      return state!.googleAccessToken!;
     }
     if (!enableGoogleSignIn) {
       throw const AuthException('Google account is not linked.');
     }
     await ensureGoogleInitialized();
 
+    final expiry = DateTime.now().toUtc().add(kGoogleAccessTokenCacheTtl);
     if (kIsWeb) {
       final auth = await GoogleSignIn.instance.authorizationClient
           .authorizeScopes(kGoogleDriveScopes);
       final token = auth.accessToken;
       final current = state;
       if (current != null) {
-        state = AuthSession(
+        final updated = AuthSession(
           username: current.username,
           email: current.email,
           provider: current.provider,
           googleAccessToken: token,
+          googleAccessTokenExpiresAt: expiry,
         );
+        await _persistSession(updated);
+        state = updated;
       }
       return token;
     }
@@ -322,14 +378,17 @@ class AuthController extends StateNotifier<AuthSession?> {
       kGoogleDriveScopes,
     );
     final token = auth.accessToken;
-    state = AuthSession(
+    final updated = AuthSession(
       username: account.displayName?.trim().isNotEmpty == true
           ? account.displayName!.trim()
           : account.email,
       email: account.email,
       provider: state?.provider ?? AuthProviderKind.google,
       googleAccessToken: token,
+      googleAccessTokenExpiresAt: expiry,
     );
+    await _persistSession(updated);
+    state = updated;
     return token;
   }
 

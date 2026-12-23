@@ -233,6 +233,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           accessTokenProvider: () => ref
               .read(authControllerProvider.notifier)
               .requireGoogleAccessToken(),
+          onUnauthorized: () => ref
+              .read(authControllerProvider.notifier)
+              .clearCachedGoogleAccessToken(),
         );
         final cacheManager = LruCacheManager(
           database: db,

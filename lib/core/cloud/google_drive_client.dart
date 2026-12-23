@@ -24,15 +24,37 @@ class GoogleDriveApiException implements Exception {
 class GoogleDriveFolderClient implements CloudFolderClient {
   GoogleDriveFolderClient({
     required this.accessTokenProvider,
+    this.onUnauthorized,
     http.Client? httpClient,
   }) : _client = httpClient ?? http.Client();
 
   final Future<String> Function() accessTokenProvider;
+  final Future<void> Function()? onUnauthorized;
   final http.Client _client;
 
   Future<Map<String, String>> _authHeaders() async {
     final token = await accessTokenProvider();
     return {'Authorization': 'Bearer $token'};
+  }
+
+  Future<http.Response> _getWithAuthRetry(
+    Uri uri, {
+    Map<String, String>? extraHeaders,
+  }) async {
+    final headers = await _authHeaders();
+    if (extraHeaders != null) {
+      headers.addAll(extraHeaders);
+    }
+    var response = await _client.get(uri, headers: headers);
+    if (response.statusCode == 401 && onUnauthorized != null) {
+      await onUnauthorized!();
+      final retryHeaders = await _authHeaders();
+      if (extraHeaders != null) {
+        retryHeaders.addAll(extraHeaders);
+      }
+      response = await _client.get(uri, headers: retryHeaders);
+    }
+    return response;
   }
 
   @override
@@ -59,7 +81,7 @@ class GoogleDriveFolderClient implements CloudFolderClient {
       }
 
       final uri = Uri.https('www.googleapis.com', '/drive/v3/files', params);
-      final response = await _client.get(uri, headers: await _authHeaders());
+      final response = await _getWithAuthRetry(uri);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw GoogleDriveApiException(response.statusCode, response.body);
       }
@@ -104,9 +126,16 @@ class GoogleDriveFolderClient implements CloudFolderClient {
       '/drive/v3/files/$fileId',
       {'alt': 'media', 'supportsAllDrives': 'true'},
     );
-    final request = http.Request('GET', uri);
+    var request = http.Request('GET', uri);
     request.headers.addAll(await _authHeaders());
-    final response = await _client.send(request);
+    var response = await _client.send(request);
+    if (response.statusCode == 401 && onUnauthorized != null) {
+      await response.stream.drain<void>();
+      await onUnauthorized!();
+      request = http.Request('GET', uri);
+      request.headers.addAll(await _authHeaders());
+      response = await _client.send(request);
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final body = await response.stream.bytesToString();
       throw GoogleDriveApiException(response.statusCode, body);
@@ -132,7 +161,7 @@ class GoogleDriveFolderClient implements CloudFolderClient {
       '/drive/v3/files/$fileId',
       {'alt': 'media', 'supportsAllDrives': 'true'},
     );
-    final response = await _client.get(uri, headers: await _authHeaders());
+    final response = await _getWithAuthRetry(uri);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw GoogleDriveApiException(response.statusCode, response.body);
     }
@@ -151,9 +180,10 @@ class GoogleDriveFolderClient implements CloudFolderClient {
       '/drive/v3/files/$fileId',
       {'alt': 'media', 'supportsAllDrives': 'true'},
     );
-    final headers = await _authHeaders();
-    headers['Range'] = 'bytes=$startByte-$endByte';
-    final response = await _client.get(uri, headers: headers);
+    final response = await _getWithAuthRetry(
+      uri,
+      extraHeaders: {'Range': 'bytes=$startByte-$endByte'},
+    );
     if (response.statusCode != 200 && response.statusCode != 206) {
       throw GoogleDriveApiException(response.statusCode, response.body);
     }

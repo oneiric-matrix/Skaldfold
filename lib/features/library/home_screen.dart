@@ -97,13 +97,54 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   static bool _didAutoResumeThisSession = false;
   bool _rescanning = false;
+  bool _isOnline = true;
   bool _queueSelectMode = false;
   final Set<int> _selectedIds = {};
 
   @override
   void initState() {
     super.initState();
+    _isOnline = conn.isBrowserOnline();
+    conn.subscribeBrowserConnectivity((online) {
+      if (!mounted) {
+        return;
+      }
+      final wasOnline = _isOnline;
+      if (_isOnline != online) {
+        setState(() => _isOnline = online);
+      }
+      if (!online) {
+        // Stop any active scan immediately when going offline.
+        if (_rescanning) {
+          setState(() => _rescanning = false);
+        }
+        ref.read(scanningComicIdsProvider.notifier).state = const {};
+        ref.read(globalScanStateProvider.notifier).state = GlobalScanState.idle;
+      } else if (!wasOnline && online && widget.onRescan == null && !_rescanning) {
+        // Automatically resume scanning when connectivity returns, without
+        // disturbing the comic currently open in the Reader.
+        _autoResumeOnReconnect();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoResumeScan());
+  }
+
+  Future<void> _autoResumeOnReconnect() async {
+    if (!mounted || !conn.isBrowserOnline() || _rescanning) {
+      return;
+    }
+    final session = ref.read(authControllerProvider);
+    if (session?.isGoogleLinked != true) {
+      return;
+    }
+    final sources = await ref
+        .read(appDatabaseProvider)
+        .select(ref.read(appDatabaseProvider).comicSources)
+        .get();
+    if (sources.isEmpty || !mounted || !conn.isBrowserOnline() || _rescanning) {
+      return;
+    }
+    await _handleRescan(silent: true);
   }
 
   /// Automatically reconciles linked folders and resumes scanning any comics
@@ -260,9 +301,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Future<void> _handleRescan() async {
+  Future<void> _handleRescan({bool silent = false}) async {
     if (widget.onRescan != null) {
       widget.onRescan!();
+      return;
+    }
+    if (!conn.isBrowserOnline()) {
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Offline — scanning paused until you reconnect.'),
+          ),
+        );
+      }
       return;
     }
     setState(() => _rescanning = true);
@@ -279,6 +330,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         coversDir = null;
         tempDir = null;
       }
+      if (!conn.isBrowserOnline()) {
+        return;
+      }
       final session = ref.read(authControllerProvider);
       final driveClient = session?.isGoogleLinked == true
           ? GoogleDriveFolderClient(
@@ -291,6 +345,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             coversDirectory: coversDir,
             tempDirectory: tempDir,
             googleDriveClient: driveClient,
+            isOnline: conn.isBrowserOnline,
+            shouldSkipComic: (comicId) =>
+                ref.read(activeReaderComicIdProvider) == comicId,
             onScanningChanged: (comicId, isScanning) {
               if (!mounted) {
                 return;
@@ -306,7 +363,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               });
             },
           );
-      if (mounted) {
+      if (mounted && conn.isBrowserOnline() && !silent) {
         final detail = result.errors.isNotEmpty
             ? '\n${result.errors.take(2).join('\n')}'
             : '';
@@ -322,7 +379,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       }
     } on Object catch (e) {
-      if (mounted) {
+      if (mounted && conn.isBrowserOnline() && !silent) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Rescan failed: $e')),
         );
@@ -331,8 +388,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) {
         setState(() => _rescanning = false);
       }
-      ref.read(globalScanStateProvider.notifier).state =
-          GlobalScanState.complete;
+      ref.read(globalScanStateProvider.notifier).state = conn.isBrowserOnline()
+          ? GlobalScanState.complete
+          : GlobalScanState.idle;
     }
   }
 
@@ -719,8 +777,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   isMissing: comic.isMissing,
                   isSelected: isSelected,
                   isDownloading: downloadingIds.contains(comic.id),
-                  isScanning: scanningIds.contains(comic.id) ||
-                      (!comic.scanCompleted && !comic.isMissing),
+                  isScanning: _isOnline &&
+                      (scanningIds.contains(comic.id) ||
+                          (!comic.scanCompleted && !comic.isMissing)),
                   isDownloadQueued: queuedDownloadIds.contains(comic.id),
                   isDownloaded: cachedIds.contains(comic.id),
                   coverWidget: buildCoverWidget(comic),

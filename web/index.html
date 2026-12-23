@@ -40,6 +40,8 @@
       _pending: {},
       _mod: null,
       _wasm: null,
+      _lastBytes: null,
+      _lastByteLength: -1,
       _ensureWorker: function () {
         if (this._worker || typeof Worker === 'undefined') {
           return this._worker;
@@ -62,6 +64,8 @@
               delete selfRef._pending[keys[i]];
             }
             selfRef._worker = null;
+            selfRef._lastBytes = null;
+            selfRef._lastByteLength = -1;
           };
           this._worker = w;
         } catch (err) {
@@ -74,9 +78,24 @@
         if (!worker) return null;
         var id = this._nextId++;
         var selfRef = this;
+        var sameArchive =
+          bytes &&
+          this._lastBytes &&
+          bytes.byteLength === this._lastByteLength &&
+          bytes.byteOffset === this._lastBytes.byteOffset &&
+          bytes.buffer === this._lastBytes.buffer;
+        if (!sameArchive) {
+          this._lastBytes = bytes;
+          this._lastByteLength = bytes ? bytes.byteLength : -1;
+        }
         return new Promise(function (resolve, reject) {
           selfRef._pending[id] = { resolve: resolve, reject: reject };
-          worker.postMessage({ id: id, cmd: cmd, bytes: bytes, entryName: entryName });
+          worker.postMessage({
+            id: id,
+            cmd: cmd,
+            bytes: sameArchive ? null : bytes,
+            entryName: entryName
+          });
         });
       },
       _ensureLoaded: async function () {

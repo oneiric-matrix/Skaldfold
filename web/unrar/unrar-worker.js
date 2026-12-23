@@ -1,6 +1,9 @@
 // Dedicated Web Worker for off-main-thread RAR4/RAR5 (.cbr) extraction.
+// Caches the active archive buffer inside the worker so paging/reading never
+// re-clones tens or hundreds of MB across the main-thread <-> worker boundary.
 let modPromise = null;
 let wasmPromise = null;
+let cachedData = null;
 
 async function ensureLoaded() {
   if (!modPromise) {
@@ -17,13 +20,19 @@ self.onmessage = async (event) => {
   const { id, cmd, bytes, entryName } = event.data;
   try {
     const { mod, wasm } = await ensureLoaded();
-    const data = bytes.buffer.slice(
-      bytes.byteOffset,
-      bytes.byteOffset + bytes.byteLength,
-    );
+    if (bytes != null) {
+      cachedData = null;
+      cachedData = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      );
+    }
+    if (!cachedData) {
+      throw new Error('No archive buffer loaded in worker.');
+    }
     const extractor = await mod.createExtractorFromData({
       wasmBinary: wasm.slice(0),
-      data,
+      data: cachedData,
     });
 
     if (cmd === 'listEntries') {

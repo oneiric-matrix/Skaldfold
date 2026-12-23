@@ -320,6 +320,9 @@ final downloadingComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
 /// Reactive list of comic IDs waiting their turn in the sequential download queue.
 final queuedDownloadIdsProvider = StateProvider<List<int>>((ref) => const []);
 
+/// Reactive set of comic IDs whose cover/metadata scan is currently in progress.
+final scanningComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
+
 final libraryActionsProvider = Provider<LibraryActions>((ref) {
   return LibraryActions(ref.watch(appDatabaseProvider));
 });

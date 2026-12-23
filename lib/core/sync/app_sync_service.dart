@@ -199,7 +199,7 @@ Future<int> syncWithGoogleDriveAppData(
     final transport = GoogleDriveAppDataSyncTransport(
       accessTokenProvider: () => ref
           .read(authControllerProvider.notifier)
-          .requireGoogleAccessToken(),
+          .requireGoogleAccessToken(interactive: !silent),
     );
     final coordinator = SyncCoordinator(driveAppDataTransport: transport);
     final merged = await coordinator.syncNow(local);

@@ -25,10 +25,10 @@ const List<String> kGoogleDriveScopes = [
 
 enum AuthProviderKind { local, google, apple }
 
-/// Local cache duration requested for persisted Google access tokens.
-/// Note: Google's servers still expire browser access tokens after ~1 hour;
-/// Drive API 401 responses trigger an automatic refresh transparently.
-const Duration kGoogleAccessTokenCacheTtl = Duration(days: 7);
+/// Google Identity Services issues browser access tokens valid for ~60 minutes.
+/// Using a 55-minute client TTL avoids firing doomed 401 requests (and
+/// triggering repeated re-auth popups/lag on iPadOS Safari).
+const Duration kGoogleAccessTokenCacheTtl = Duration(minutes: 55);
 
 /// Active signed-in session state.
 class AuthSession {
@@ -85,11 +85,16 @@ class AuthSession {
       );
       final rawToken = map['googleAccessToken'] as String?;
       final rawExpiry = map['googleAccessTokenExpiresAt'] as String?;
+      final nowUtc = DateTime.now().toUtc();
+      final maxValidExpiry = nowUtc.add(kGoogleAccessTokenCacheTtl);
       final expiry =
           rawExpiry != null ? DateTime.tryParse(rawExpiry)?.toUtc() : null;
+      // Reject any stale token or legacy >55m TTL stored from an older build.
       final tokenStillValid = rawToken != null &&
           rawToken.isNotEmpty &&
-          (expiry == null || DateTime.now().toUtc().isBefore(expiry));
+          expiry != null &&
+          nowUtc.isBefore(expiry) &&
+          !expiry.isAfter(maxValidExpiry);
       return AuthSession(
         username: map['username'] as String? ?? '',
         email: map['email'] as String? ?? '',
@@ -340,15 +345,44 @@ class AuthController extends StateNotifier<AuthSession?> {
     state = cleared;
   }
 
-  /// Returns a cached (up to 7-day local TTL) or fresh Google OAuth access
+  Future<String>? _inFlightTokenRequest;
+
+  /// Returns a cached (up to 55-minute TTL) or fresh Google OAuth access
   /// token for Drive API v3 calls.
-  Future<String> requireGoogleAccessToken({bool forceRefresh = false}) async {
+  ///
+  /// When [interactive] is `false` on Web, never invokes `authorizeScopes()`
+  /// (which would open a Google OAuth popup without a user gesture and cause
+  /// lag/reload loops on iPadOS Safari).
+  Future<String> requireGoogleAccessToken({
+    bool forceRefresh = false,
+    bool interactive = true,
+  }) async {
     if (!forceRefresh && state?.hasValidCachedGoogleToken == true) {
       return state!.googleAccessToken!;
     }
     if (!enableGoogleSignIn) {
       throw const AuthException('Google account is not linked.');
     }
+    if (kIsWeb && !interactive) {
+      throw const AuthException(
+        'Google session expired. Tap Rescan to sign in again.',
+      );
+    }
+    // Single-flight guard: share one OAuth prompt if multiple requests fire.
+    final pending = _inFlightTokenRequest;
+    if (pending != null) {
+      return pending;
+    }
+    final future = _fetchFreshGoogleAccessToken();
+    _inFlightTokenRequest = future;
+    try {
+      return await future;
+    } finally {
+      _inFlightTokenRequest = null;
+    }
+  }
+
+  Future<String> _fetchFreshGoogleAccessToken() async {
     await ensureGoogleInitialized();
 
     final expiry = DateTime.now().toUtc().add(kGoogleAccessTokenCacheTtl);

@@ -128,7 +128,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
               () => _statusMessage = 'Downloading comic from Google Drive...',
             );
           }
-          final token = await ref
+          var token = await ref
               .read(authControllerProvider.notifier)
               .requireGoogleAccessToken();
           final uri = Uri.https(
@@ -136,10 +136,25 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             '/drive/v3/files/${comic.relativePathOrId}',
             {'alt': 'media', 'supportsAllDrives': 'true'},
           );
-          final response = await http.get(
+          var response = await http.get(
             uri,
             headers: {'Authorization': 'Bearer $token'},
           );
+          if (response.statusCode == 401) {
+            await ref
+                .read(authControllerProvider.notifier)
+                .clearCachedGoogleAccessToken();
+            token = await ref
+                .read(authControllerProvider.notifier)
+                .requireGoogleAccessToken(
+                  forceRefresh: true,
+                  interactive: true,
+                );
+            response = await http.get(
+              uri,
+              headers: {'Authorization': 'Bearer $token'},
+            );
+          }
           if (response.statusCode < 200 || response.statusCode >= 300) {
             throw GoogleDriveApiException(response.statusCode, response.body);
           }

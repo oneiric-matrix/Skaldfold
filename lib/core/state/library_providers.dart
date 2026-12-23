@@ -369,6 +369,10 @@ final cachedComicIdsProvider = StreamProvider<Set<int>>((ref) {
 /// Reactive set of comic IDs currently being downloaded for offline reading.
 final downloadingComicIdsProvider = StateProvider<Set<int>>((ref) => const {});
 
+/// Per-comic download progress (`0.0`–`1.0`, or `null` for indeterminate).
+final downloadProgressProvider =
+    StateProvider<Map<int, double?>>((ref) => const {});
+
 /// Reactive list of comic IDs waiting their turn in the sequential download queue.
 final queuedDownloadIdsProvider = StateProvider<List<int>>((ref) => const []);
 

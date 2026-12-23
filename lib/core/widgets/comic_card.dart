@@ -13,6 +13,7 @@ class ComicCard extends StatelessWidget {
     this.isMissing = false,
     this.isSelected = false,
     this.isDownloading = false,
+    this.downloadProgress,
     this.isDownloadQueued = false,
     this.isDownloaded = false,
     this.isScanning = false,
@@ -26,6 +27,8 @@ class ComicCard extends StatelessWidget {
   final bool isMissing;
   final bool isSelected;
   final bool isDownloading;
+  /// Download progress `0.0`–`1.0`, or `null` for an indeterminate bar.
+  final double? downloadProgress;
   final bool isDownloadQueued;
   final bool isDownloaded;
   final bool isScanning;
@@ -77,7 +80,68 @@ class ComicCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (isDownloading || isScanning)
+                if (isDownloading)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    right: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: PanelPopTheme.darkSurfaceLowest
+                            .withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: PanelPopTheme.tangerinePop,
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'DOWNLOADING',
+                                style: TextStyle(
+                                  fontSize: 7,
+                                  fontWeight: FontWeight.w800,
+                                  color: PanelPopTheme.tangerinePop,
+                                ),
+                              ),
+                              if (downloadProgress != null)
+                                Text(
+                                  '${(downloadProgress!.clamp(0.0, 1.0) * 100).round()}%',
+                                  style: const TextStyle(
+                                    fontSize: 7,
+                                    fontWeight: FontWeight.w800,
+                                    color: PanelPopTheme.tangerinePop,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: downloadProgress?.clamp(0.0, 1.0),
+                              minHeight: 4,
+                              backgroundColor: Colors.white24,
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                PanelPopTheme.tangerinePop,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (isScanning)
                   Positioned(
                     top: 6,
                     left: 6,
@@ -95,10 +159,10 @@ class ComicCard extends StatelessWidget {
                           width: 1.2,
                         ),
                       ),
-                      child: Row(
+                      child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const SizedBox(
+                          SizedBox(
                             width: 10,
                             height: 10,
                             child: CircularProgressIndicator(
@@ -106,10 +170,10 @@ class ComicCard extends StatelessWidget {
                               color: PanelPopTheme.tangerinePop,
                             ),
                           ),
-                          const SizedBox(width: 4),
+                          SizedBox(width: 4),
                           Text(
-                            isDownloading ? 'DL' : 'SCAN',
-                            style: const TextStyle(
+                            'SCAN',
+                            style: TextStyle(
                               fontSize: 8,
                               fontWeight: FontWeight.w800,
                               color: PanelPopTheme.tangerinePop,

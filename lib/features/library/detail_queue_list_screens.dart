@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/foundation.dart';
@@ -87,48 +88,86 @@ Future<void> downloadComicsOffline(
       ref.read(downloadingComicIdsProvider.notifier).update(
             (s) => {...s, comic.id},
           );
+      ref.read(downloadProgressProvider.notifier).update(
+            (m) => {...m, comic.id: null},
+          );
       try {
         if (kIsWeb) {
-          final token = await ref
-              .read(authControllerProvider.notifier)
-              .requireGoogleAccessToken();
           final uri = Uri.https(
             'www.googleapis.com',
             '/drive/v3/files/${comic.relativePathOrId}',
             {'alt': 'media', 'supportsAllDrives': 'true'},
           );
-          final response = await http.get(
-            uri,
-            headers: {'Authorization': 'Bearer $token'},
-          );
-          if (response.statusCode < 200 || response.statusCode >= 300) {
-            continue;
-          }
-          final bytes = response.bodyBytes;
-          await web_store.saveWebArchive(comic.id, bytes);
-          await db.into(db.cachedFiles).insertOnConflictUpdate(
-                CachedFilesCompanion.insert(
-                  comicId: Value(comic.id),
-                  localPath: 'idb://comic_${comic.id}',
-                  sizeBytes: bytes.length,
-                  lastOpenedAt: Value(DateTime.now().toUtc()),
-                ),
-              );
-          // Extract cover & metadata immediately so Home/Detail/Queue update live.
+          final httpClient = http.Client();
           try {
-            await extractAndSaveWebCover(
-              db: db,
-              sourceId: comic.sourceId,
-              comicId: comic.id,
-              relativePathOrId: comic.relativePathOrId,
-              fallbackTitle: comic.title,
-              bytes: bytes,
-              existingAuthor: comic.author,
-              existingSeries: comic.series,
-              existingIssueNumber: comic.issueNumber,
-            );
-          } on Object {
-            // Keep cached archive even if cover extraction fails.
+            var token = await ref
+                .read(authControllerProvider.notifier)
+                .requireGoogleAccessToken();
+            var request = http.Request('GET', uri)
+              ..headers['Authorization'] = 'Bearer $token';
+            var streamed = await httpClient.send(request);
+            if (streamed.statusCode == 401) {
+              await streamed.stream.drain<void>();
+              await ref
+                  .read(authControllerProvider.notifier)
+                  .clearCachedGoogleAccessToken();
+              token = await ref
+                  .read(authControllerProvider.notifier)
+                  .requireGoogleAccessToken();
+              request = http.Request('GET', uri)
+                ..headers['Authorization'] = 'Bearer $token';
+              streamed = await httpClient.send(request);
+            }
+            if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+              await streamed.stream.drain<void>();
+              continue;
+            }
+            final totalBytes = streamed.contentLength ?? 0;
+            final builder = BytesBuilder(copy: false);
+            var received = 0;
+            var lastPercent = -1;
+            await for (final chunk in streamed.stream) {
+              builder.add(chunk);
+              received += chunk.length;
+              if (totalBytes > 0) {
+                final fraction = (received / totalBytes).clamp(0.0, 1.0);
+                final percent = (fraction * 100).floor();
+                if (percent != lastPercent) {
+                  lastPercent = percent;
+                  ref.read(downloadProgressProvider.notifier).update(
+                        (m) => {...m, comic.id: fraction},
+                      );
+                }
+              }
+            }
+            final bytes = builder.takeBytes();
+            await web_store.saveWebArchive(comic.id, bytes);
+            await db.into(db.cachedFiles).insertOnConflictUpdate(
+                  CachedFilesCompanion.insert(
+                    comicId: Value(comic.id),
+                    localPath: 'idb://comic_${comic.id}',
+                    sizeBytes: bytes.length,
+                    lastOpenedAt: Value(DateTime.now().toUtc()),
+                  ),
+                );
+            // Extract cover & metadata immediately so Home/Detail/Queue update live.
+            try {
+              await extractAndSaveWebCover(
+                db: db,
+                sourceId: comic.sourceId,
+                comicId: comic.id,
+                relativePathOrId: comic.relativePathOrId,
+                fallbackTitle: comic.title,
+                bytes: bytes,
+                existingAuthor: comic.author,
+                existingSeries: comic.series,
+                existingIssueNumber: comic.issueNumber,
+              );
+            } on Object {
+              // Keep cached archive even if cover extraction fails.
+            }
+          } finally {
+            httpClient.close();
           }
         } else {
           final docs = await getApplicationDocumentsDirectory();
@@ -159,6 +198,9 @@ Future<void> downloadComicsOffline(
       } finally {
         ref.read(downloadingComicIdsProvider.notifier).update(
               (s) => {...s}..remove(comic.id),
+            );
+        ref.read(downloadProgressProvider.notifier).update(
+              (m) => {...m}..remove(comic.id),
             );
       }
     }
